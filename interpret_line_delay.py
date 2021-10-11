@@ -94,60 +94,42 @@ def drawCoordinates(circles, coordinates, img):
         cv2.putText(circle_img, '({:.0f},{:.0f})'.format(coordinates[index, 0], coordinates[index, 1]),
                     (int(f.pt[0] - 15), int(f.pt[1] + 20)), font, fontScale, (0, 255, 0), thickness, cv2.LINE_AA)
 
-    h, w = img.shape[:2]
-    vis = np.zeros((h, w * 2 + 5), np.uint8)
-    vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
-    vis[:h, :w] = img
-    vis[:h, w + 5:w * 2 + 5] = circle_img
+    if DEBUG:
+        h, w = img.shape[:2]
+        vis = np.zeros((h, w * 2 + 5), np.uint8)
+        vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
+        vis[:h, :w] = img
+        vis[:h, w + 5:w * 2 + 5] = circle_img
 
-    cv2.imshow("Circle center coordinates", circle_img)
-    # cv2.imwrite("coordinates.jpg", circle_img)
-    cv2.waitKey()
-    cv2.destroyAllWindows()
+        cv2.imshow("Circle center coordinates", circle_img)
+        cv2.waitKey()
 
 
-def drawlines(coef, hegiht, width):
+def drawline_cv(coef, img, yrange):
     """
-    draw coordinates of circles on the image, (x, y), x for column, y for row.
-    :param circles:
-    :param coordinates:
-    :param img:
+    draw a line x = a * y + b with opencv, x is from left to right, y is from top to bottom.
+    :param coef: [a, b]
+    :param img: shape == [rows, cols, channels]
+    :param yrange: (ymin, ymax)
     :return:
     """
-    fig, ax = plt.subplots()
-    x = np.arange(0, width, 1)
-    y_fit = np.polyval(coef, x)
-    ax.plot(x, y_fit, 'g-')
-    plt.show()
-
-
-def drawlines_cv(coef_list, img, xmin_list, xmax_list):
-    # x along rows; y along columns.
     image = img.copy()
-    height = image.shape[0]
     width = image.shape[1]
 
-    ind_coef = 0
-    for coef in coef_list:
-        x = np.arange(xmin_list[ind_coef], xmax_list[ind_coef], 0.5)
-        y_fit = np.polyval(coef, x)
-        # print(coef)
-        for index, xi in enumerate(x):
-            if index == 0:
-                x_pre = xi
-                y_pre = y_fit[index]
-            else:
-                if y_pre < float(width) and y_fit[index] < float(width):
-                    start_point = (int(y_pre), int(x_pre))  # (columns, rows)
-                    end_point = (int(y_fit[index]), int(xi))
-                    cv2.line(image, start_point, end_point, (0, 255, 0), 1, 4)
-                x_pre = xi
-                y_pre = y_fit[index]
-        ind_coef += 1
-
-    cv2.imshow("image", image)
-    cv2.waitKey()
-    cv2.destroyAllWindows()
+    y = np.arange(yrange[0], yrange[1], 0.5)
+    x_fit = np.polyval(coef, y)
+    for index, yi in enumerate(y):
+        if index == 0:
+            y_pre = yi
+            x_pre = x_fit[index]
+        else:
+            if x_pre < float(width) and x_fit[index] < float(width):
+                start_point = (int(x_pre), int(y_pre))
+                end_point = (int(x_fit[index]), int(yi))
+                cv2.line(image, start_point, end_point, (0, 255, 0), 1, 4)
+            y_pre = yi
+            x_pre = x_fit[index]
+    return image
 
 
 def drawPoints(pts, img):
@@ -163,71 +145,67 @@ def drawPoints(pts, img):
 
     # Line thickness in px
     thickness = 1
+    if DEBUG:
+        vis = img.copy()
+        for pt in pts:
+            vis = cv2.circle(vis, (pt[0], pt[1]), radius, color, thickness)
 
-    vis = img.copy()
-    for pt in pts:
-        vis = cv2.circle(vis, (pt[0], pt[1]), radius, color, thickness)
-
-    cv2.imshow("Projected world points", vis)
-    cv2.waitKey()
+        cv2.imshow("Projected world points", vis)
+        cv2.waitKey()
 
 
-def cost_at_boundary(coef, grey_img):
-    '''
-    For step 4, we need to optimize a function
+def cost_at_boundary(coef, grey_img, halfbandlen, minbandlen, leftcontour):
+    """
+    To find the boundary between the bright and dark bands, we need to maximize this function
     a,b = argmax mean(I(S_b(a, b)) - mean(I(S_d(a, b))) = argmax f(a, b)
     where a,b are the coefficients for the line we are trying to fit to the boundary of
     the bright side S_b(a,b) and the dark side S_d(a, b), I(x) is the intensity at pixel x.
-    # TODO(jhuai): support right bright left dark case.
-    '''
+    :param coef: [a, b] coefficient of the line x = a * y + b, x for columns, y for rows.
+    :param grey_img: the grey image
+    :param halfbandlen: half of the rough length of a bright band, e.g., 50
+    :param minbandlen: the minimum length of a dark or bright band to be accounted for in the cost function, e.g., 20
+    :param leftcontour: are we working on the left or right contour of the bright band?
+     If left contour, the cost function should be negated.
+    :return: average band brightness difference.
+    """
 
     height = grey_img.shape[0]
     width = grey_img.shape[1]
     total_diff = 0
     rows = 0
-    halfwindow = 50
-    minbandlen = 20
 
-    for r in range(0, height,
-                   1):  # for each row, given the line equation, compute the intersection point on the row, say [c, r]
+    for r in range(0, height, 1):
+        c = np.polyval(coef, r)
+        ci = int(c)
+        u = c - int(c)
 
-        c = int(np.polyval(coef, r) + 0.5)
-        cmin = max(c - halfwindow, 0)
-        cmax = min(c + halfwindow, width)
-        m_bright = 0
-        m_dark = 0
-        if cmax - cmin > halfwindow and c - cmin > minbandlen and cmax - c > minbandlen:
-            # the left side from [c-50, r] to [c, r] is the bright side (check the image boundary), get the mean m_bright
-            # the right side from [c, r] to [c+50, r] is the dark side, get the mean m_dark
-            for i in range(cmin, cmax, 1):
-                if i < c:
-                    m_bright += grey_img[r, i]
-                else:
-                    m_dark += grey_img[r, i]
-                # TODO(jhuai): use linear interpolation for intensity at c.
-            # compute the difference d = m_bright - m_dark
-            d = m_bright / float(c - cmin) - m_dark / float(cmax - c)
+        cmin = max(ci - halfbandlen, 0)
+        cmax = min(ci + halfbandlen, width)
+
+        count_left = c - cmin
+        count_right = cmax - c
+        m_left = 0
+        m_right = 0
+
+        if cmax - cmin > halfbandlen and c - cmin > minbandlen and cmax - c > minbandlen:
+            for i in range(cmin, ci, 1):
+                m_left += grey_img[r, i]
+            m_left += grey_img[r, ci] * u
+
+            m_right += grey_img[r, ci] * (1 - u)
+            for i in range(ci + 1, cmax, 1):
+                m_right += grey_img[r, i]
+
+            d = m_left / count_left - m_right / count_right
             total_diff += d
             rows += 1
-    # compute the average overall difference
     if rows <= 0:
         return 1000.0
-    avg_diff = - total_diff / rows  # negate because we want to maximize the difference.
+    if leftcontour:
+        avg_diff = total_diff / rows
+    else:
+        avg_diff = - total_diff / rows
     return avg_diff
-
-
-def get_intersection(coef_a, coef_b, x_min, x_max, coef_a_):
-    x = np.arange(x_min, x_max, 0.005)
-    ya_fit = np.polyval(coef_a, x)
-    ya_fit_ = np.polyval(coef_a_, x)
-    yb_fit = np.polyval(coef_b, x)
-
-    for index, xi in enumerate(x):
-        if abs(ya_fit[index] - yb_fit[index]) < 1 and abs(ya_fit[index] - ya_fit_[index]) < 50:
-            print(ya_fit[index] - yb_fit[index])
-            return int(xi + 0.5), int(ya_fit[index] + 0.5)
-
-    return -1, -1
 
 
 class BoundingBoxWidget(object):
@@ -270,6 +248,17 @@ class BoundingBoxWidget(object):
     def show_image(self):
         return self.clone
 
+def getContour(pointList):
+    """
+    :param pointList: each point (row id, col id)
+    :return:
+    """
+    cnt = np.zeros((len(pointList), 2), dtype=np.float32)
+    for i, pt in enumerate(pointList):
+        cnt[i, 0] = pt[1]
+        cnt[i, 1] = pt[0]
+    return cnt
+
 
 class TiltedBlock(object):
     """
@@ -282,11 +271,16 @@ class TiltedBlock(object):
         self.leftPointList = [[frontierRow, frontier[0]]]
         self.rightPointList = [[frontierRow, frontier[1]]]
 
-    def getLeftContour(self):
-        return np.array(self.leftPointList)
-
-    def getRightContour(self):
-        return np.array(self.rightPointList)
+    def getContour(self, side):
+        """
+        get contour point list {[col, row]{ following opencv coordinate frame convention.
+        :param side: 0 for left, 1 for right
+        :return:
+        """
+        if side == 0:
+            return getContour(self.leftPointList)
+        else:
+            return getContour(self.rightPointList)
 
     def belongToBlock(self, rowId, newSegment, maxShift):
         """
@@ -300,7 +294,7 @@ class TiltedBlock(object):
         # IOU = (min(newSegment[1],self.frontier[1]) - max(newSegment[0],self.frontier[0])) / \
         #     (max(newSegment[1],self.frontier[1]) - min(newSegment[0],self.frontier[0]))
         # print(IOU)
-        if abs(dm) > maxShift:
+        if abs(dm * 0.5) > maxShift:
             return False
         return True
 
@@ -416,11 +410,10 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     projected = calibrateCamera.projectPoints(coordinates, R_CW, t_CW, K)
     drawPoints(projected, undistorted_rolling_leds)
 
-    # find min and max world coordinates in order to get the ROI
-    roi_rectified = kNearestNeighbor.boundingRect(coordinates)
-    pad = 0.35  # The pad is set a bit larger than the radius of a circle considering that the circle distance is 1.
-    lefttop = [roi_rectified[1] - pad, roi_rectified[0] - pad]
-    rightbottom = [roi_rectified[3] + pad, roi_rectified[2] + pad]
+    roi_world_coords = kNearestNeighbor.boundingRect(coordinates)
+    pad = 0.4  # The pad is set a bit larger than the radius of a circle considering that the circle distance is 1.
+    lefttop = [roi_world_coords[1] - pad, roi_world_coords[0] - pad]
+    rightbottom = [roi_world_coords[3] + pad, roi_world_coords[2] + pad]
     extremes = np.array([lefttop, rightbottom])
     projected = calibrateCamera.projectPoints(extremes, R_CW, t_CW, K)
     drawPoints(projected, undistorted_rolling_leds)
@@ -428,16 +421,18 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     print("rectified top left bottom right {} in pixels".format(roi_rectified_px))
 
     # get circle distance in pixels in the rectified image
-    circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_rectified[2] - roi_rectified[0])
-    circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_rectified[3] - roi_rectified[1])
+    circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
+    circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_world_coords[3] - roi_world_coords[1])
     circle_distance = (circle_dist_x + circle_dist_y) * 0.5
-    print("Circle distance in the rectified image along x {} along y {} mean {}".format(circle_dist_x, circle_dist_y,
-                                                                                        circle_distance))
+    print("Circle distance in the rectified image along x {:.3f} along y {:.3f} mean {:.3f}".
+          format(circle_dist_x, circle_dist_y, circle_distance))
 
     # Crop the image with roi_rectified_px, and work on the cropped image from now on,
     # because cropping does not affect the line delay estimate.
     image = undistorted_rolling_leds[int(roi_rectified_px[0]):int(roi_rectified_px[2]),
             int(roi_rectified_px[1]):int(roi_rectified_px[3])]
+
+    # image = image_rolling_leds[roi[0]:roi[2], roi[1]:roi[3]]
 
     # Select the red channel, and threshold to get the bright circles.
     if len(image.shape) < 3:
@@ -449,8 +444,9 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
 
     _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
     # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
-    cv2.imshow("binary_red", binary_red)
-    cv2.waitKey()
+    if DEBUG:
+        cv2.imshow("binary_red", binary_red)
+        cv2.waitKey()
     rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
 
     rows = binary_red.shape[0]
@@ -460,9 +456,11 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
         # find the bright segments assuming that the segments are separated by at least two circle distances,
         segmentlist = findSegmentsInRow(binary_red, r, 2 * circle_distance, 10)
         if segmentlist:
-            # cv2.rectangle(rectangle_red, (segmentlist[-1][0], r), (segmentlist[-1][1], r), (0,255,0))
-            # cv2.imshow("rectangle", rectangle_red)
-            # cv2.waitKey()
+            if DEBUG:
+                cv2.rectangle(rectangle_red, (segmentlist[-1][0], r), (segmentlist[-1][1], r), (0,255,0))
+                cv2.imshow("Frontier", rectangle_red)
+                cv2.waitKey(5)
+
             # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks
             if not blocklists:
                 for seg in segmentlist:
@@ -471,7 +469,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
                 for seg in segmentlist:
                     mark = 0
                     for block in blocklists:
-                        if block.belongToBlock(r, seg, circle_distance):
+                        if block.belongToBlock(r, seg, circle_distance * 1.2):
                             mark = 1
                             block.updateFrontier(r, seg)
                             break
@@ -480,52 +478,56 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
 
     print("Number of bright bands {}".format(len(blocklists)))
 
-    # Binliang: initialize the boundary search with theta and intercept.
-    # for each block
-    coef_c = np.array([1.0, 0.0])
-    coef1 = [0.0] * 2
-    coef2 = [0.0] * 2
-    for block in blocklists:
-        # get the left contour, and fit the min area rect to the contour by cv2.minAreaRect
-        # and compute theta and intercept
-        pointList = block.getLeftContour()
-        rect1 = cv2.minAreaRect(pointList)
-        box1 = cv2.boxPoints(rect1)
-        cv2.drawContours(rectangle_red, [box1[:, [1, 0]].astype(int)], 0, (0, 255, 0), 2)
-        cv2.imshow("rectangle", rectangle_red)
-        cv2.waitKey()
+    # Initialize the boundary search line for both left and right contour.
+    rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+    cv2.destroyAllWindows()
 
-        # get the right contour, and fit the min area rect to the contour by cv2.minAreaRect
-        # and compute theta and intercept.
-        pointList = block.getRightContour()
-        rect2 = cv2.minAreaRect(pointList)
-        box2 = cv2.boxPoints(rect2)
-        cv2.drawContours(rectangle_red, [box2[:, [1, 0]].astype(int)], 0, (0, 255, 0), 2)
-        cv2.imshow("rectangle", rectangle_red)
-        cv2.waitKey()
+    linedelaylist = []
+    for bi, block in enumerate(blocklists):
+        for side in range(2):
+            pointList = block.getContour(side)
+            rect = cv2.minAreaRect(pointList)
+            if rect[1][0] < circle_distance or rect[1][1] < circle_distance:
+                continue
+            box = cv2.boxPoints(rect)
+            boxint = np.int0(box.round())
+            if DEBUG:
+                cv2.drawContours(rectangle_red, [boxint], 0, (0, 255, 0), 2)
+                cv2.imshow("Rectangle {}".format(side), rectangle_red)
+                cv2.waitKey()
 
-        print('{},{}'.format(rect1[2], rect2[2]))
-        # check the two theta's.
-        if abs(rect1[2] - rect2[2]) < 5 and rect1[2] < -10:
-            coef1[0] = ((box1[0][1] + box1[3][1]) - (box1[1][1] + box1[2][1])) / \
-                       ((box1[0][0] + box1[3][0]) - (box1[1][0] + box1[2][0]))
-            coef1[1] = (box1[0][1] + box1[3][1]) / 2 - coef1[0] * (box1[0][0] + box1[3][0]) / 2
-            coef2[0] = ((box2[0][1] + box2[3][1]) - (box2[1][1] + box2[2][1])) / \
-                       ((box2[0][0] + box2[3][0]) - (box2[1][0] + box2[2][0]))
-            coef2[1] = (box2[0][1] + box2[3][1]) / 2 - coef2[0] * (box2[0][0] + box2[3][0]) / 2
-            # coef_c[0] = (coef1[0]+coef2[0])/2
-            # coef_c[1] = (coef1[1]+coef2[1])/2
-            coef_c = coef2
-            break
+            # rect[2] is the angle in degrees between x axis and the bottom right side of the rectangle.
+            # Because y is from top to bottom, rect[2] is in [-90, 0) degrees.
+            # Also see illustrations in https://theailearner.com/tag/cv2-minarearect/
 
-    # refine the boundary line
-    # TODO(jhuai): for both left and right contour, also use bounds to limit the search region.
-    drawlines_cv([coef_c], image, [0], [height])
-    res = minimize(cost_at_boundary, coef_c, (crop_red), method='powell', options={'xtol': 1e-4, 'disp': True})
-    drawlines_cv([res.x], image, [0], [height])
+            # refine the boundary line
+            a = - np.tan(rect[2] * np.pi/ 180)
+            if side == 0:
+                corner = 0
+            else:
+                corner = 3
+            b = box[corner][0] - a * box[corner][1]
+            coef_c = np.array([a, b])
 
-    linedelay = led_time * coef_c[0] / circle_distance
-    return linedelay
+            linedelay = led_time * coef_c[0] / circle_distance
+            print("Line delay from minAreaRect at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
+
+            # res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
+            #                method='L-BFGS-B', bounds=[(0, np.tan(75 * np.pi / 180)), (coef_c[1] - 10, coef_c[1] + 10)],
+            #                options={'ftol': 1e-6, 'disp': True})
+            res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
+                           method='Powell', bounds=None,
+                           options={'xtol': 1e-4, 'disp': True})
+            linedelay = led_time * res.x[0] / circle_distance
+            print("Refined line delay at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
+            if DEBUG:
+                view = drawline_cv(res.x, image, (0, height - 1))
+                cv2.imshow("Refined boundary", view)
+                cv2.waitKey()
+
+            linedelaylist.append(linedelay)
+
+    return np.median(linedelaylist)
 
 
 def main():
@@ -551,7 +553,9 @@ def main():
         frame_rolling_led_id = video_manager.rate * args.frame_rolling_led
 
         _, image_all_led = video_manager.frameAt(frame_all_led_on_id)
-        _, image_rolling_led = video_manager.frameAt(frame_rolling_led_id)
+        found, image_rolling_led = video_manager.frameAt(frame_rolling_led_id)
+        if not found:
+            raise IOError("Rolling LED frame not found.")
 
         video_manager.close()
     elif args.frame_pair:

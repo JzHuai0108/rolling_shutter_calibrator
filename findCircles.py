@@ -64,7 +64,7 @@ def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
     else:
         red_img = img[:, :, 2]
 
-    # equ = cv2.equalizeHist(red_img) # equalize leads to worse circle detections,
+    # red_img = cv2.equalizeHist(red_img) # equalize leads to worse circle detections,
     # sometimes more false positives, sometimes more false negatives.
 
     is_v2 = cv2.__version__.startswith("2.")

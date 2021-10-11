@@ -23,26 +23,25 @@ def calibrate_camera(objp, corners, img_shape):
     tvecs = [np.zeros((1, 1, 3), dtype=np.float64) for i in range(N_OK)]
 
     # fisheye camera calibration does not work well.
-    # calibration_flags = cv2.fisheye.CALIB_RECOMPUTE_EXTRINSIC+cv2.fisheye.CALIB_CHECK_COND+cv2.fisheye.CALIB_FIX_SKEW
-    # rms, K, D, rvecs, tvecs = \
-    #     cv2.fisheye.calibrate(
-    #         objpoints,
-    #         imgpoints,
-    #         img_shape,
-    #         K, D, rvecs, tvecs,
-    #         calibration_flags,
-    #         (cv2.TERM_CRITERIA_EPS+cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
-    #     )
+    # calibration_flags = cv2.fisheye.CALIB_RECOMPUTE_EXTRINSIC + cv2.fisheye.CALIB_CHECK_COND + cv2.fisheye.CALIB_FIX_SKEW
+    # rms, K, D, rvecs, tvecs = cv2.fisheye.calibrate(
+    #     objpoints,
+    #     imgpoints,
+    #     img_shape,
+    #     K, D, rvecs, tvecs,
+    #     calibration_flags,
+    #     (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
+    # )
 
-    calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST
-    rms, K, D, rvecs, tvecs = \
-        cv2.calibrateCamera(
-            objpoints,
-            imgpoints,
-            img_shape,
-            calibration_flags,
-            (cv2.TERM_CRITERIA_EPS+cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
-        )
+    calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST + cv2.CALIB_FIX_K3
+    rms, K, D, rvecs, tvecs = cv2.calibrateCamera(
+        objpoints,
+        imgpoints,
+        img_shape,
+        calibration_flags,
+        (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
+    )
+
     R_CW, _ = cv2.Rodrigues(rvecs[0])
     t_CW = tvecs[0]
     print("Found " + str(N_OK) + " valid images for calibration")
