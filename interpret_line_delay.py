@@ -178,6 +178,7 @@ def cost_at_boundary(coef, grey_img):
     a,b = argmax mean(I(S_b(a, b)) - mean(I(S_d(a, b))) = argmax f(a, b)
     where a,b are the coefficients for the line we are trying to fit to the boundary of
     the bright side S_b(a,b) and the dark side S_d(a, b), I(x) is the intensity at pixel x.
+    # TODO(jhuai): support right bright left dark case.
     '''
 
     height = grey_img.shape[0]
@@ -382,7 +383,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     :param led_time: the duration a LED light is bright.
     :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on
     :param debug_dir: directory to save the debug info
-    :return: line_delay
+    :return: line_delay: in the same unit as led_time
     """
     height = image_all_leds_on.shape[0]
     width = image_all_leds_on.shape[1]
@@ -405,8 +406,8 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     for i in range(numPoints):
         objp[0, i, :2] = coordinates[i, :]
         corners[0, i, :] = centers[i, :]
-    # TODO(jhuai): why width and height swapped?
-    K, D, R_CW, t_CW = calibrateCamera.calibrate_camera(objp, corners, (height, width))
+
+    K, D, R_CW, t_CW = calibrateCamera.calibrate_camera(objp, corners, (width, height))
     undistorted_rolling_leds = calibrateCamera.undistort(K, D, R_CW, image_rolling_leds)
 
     # Visualize circles in the rectified image.
@@ -430,12 +431,12 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     circle_distance = (circle_dist_x + circle_dist_y) * 0.5
     print("Circle distance in the rectified image along x {} along y {} mean {}".format(circle_dist_x, circle_dist_y, circle_distance))
 
-    # TODO(jhuai): Binliang crop the image with roi_rectified_px, and work on the cropped image from now on.
-    # Because cropping does not affect the line delay estimate.
+    # Crop the image with roi_rectified_px, and work on the cropped image from now on,
+    # because cropping does not affect the line delay estimate.
     image=undistorted_rolling_leds[int(roi_rectified_px[0]):int(roi_rectified_px[2]),
                     int(roi_rectified_px[1]):int(roi_rectified_px[3])]
 
-    # TODO(jhuai): Binliang Select the red channel, and threshold to get the bright circles.
+    # Select the red channel, and threshold to get the bright circles.
     if len(image.shape) < 3:
         crop_red = image
     elif image.shape[2] == 1:
@@ -443,7 +444,8 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     else:
         crop_red = image[:, :, 2]
 
-    _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE) # Binliang, try THRESH_BINARY, and THRESH_TRIANGLE to get the best result.
+    _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
+    # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
     cv2.imshow("binary_red", binary_red)
     cv2.waitKey()
     rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
@@ -466,15 +468,14 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
                 for seg in segmentlist:
                     mark=0
                     for block in blocklists:
-                        if block.belongToBlock(r, seg, maxshift):
+                        if block.belongToBlock(r, seg, circle_distance):
                             mark=1
                             block.updateFrontier(r, seg)
+                            break
                     if mark==0:
                         blocklists.append(TiltedBlock(r, seg))
-        else:
-            for block in blocklists:
-                block.updateFrontier(r)
 
+    print("Number of bright bands {}".format(len(blocklists)))
 
     # Binliang: initialize the boundary search with theta and intercept.
     # for each block
@@ -515,14 +516,13 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
             break
 
 
-    # refine the boundary line by scipy optimize
+    # refine the boundary line
+    # TODO(jhuai): for both left and right contour, also use bounds to limit the search region.
     drawlines_cv([coef_c], image, [0], [height])
-    # Use bounds to limit the search region.
     res = minimize(cost_at_boundary, coef_c, (crop_red), method='powell', options={'xtol': 1e-4, 'disp': True})
     drawlines_cv([res.x], image, [0], [height])
 
-    # d = t_led / (tan(theta) * circle_distance)
-    linedelay = led_time / (coef_c[0] * circle_distance)
+    linedelay = led_time * coef_c[0] / circle_distance
     return linedelay
 
 
@@ -579,7 +579,7 @@ def main():
 
     linedelay = compute_line_delay(image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
     if DEBUG:
-        print('Found line delay {} for {}'.format(linedelay, args.img))
+        print('Found line delay {} ms.'.format(linedelay))
 
     cv2.destroyAllWindows()
 
