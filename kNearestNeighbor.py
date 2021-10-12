@@ -78,7 +78,7 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
         for distances in distance_list:
             alldistances.extend(distances)
         expected_circle_dist = np.median(alldistances)
-        print("Estimated circle center distance in pixels {:.2f}".format(expected_circle_dist))
+        print("Median circle center distance in pixels {:.2f}".format(expected_circle_dist))
     expected_diagonal_dist = expected_circle_dist * math.sqrt(2)
 
     # curate neighbors based on distance

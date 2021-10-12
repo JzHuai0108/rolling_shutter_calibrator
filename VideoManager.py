@@ -8,7 +8,7 @@ class VideoManager(object):
     def __init__(self, video_filename, rate_multiplier=1.0):
         self.cap = cv2.VideoCapture(video_filename)
         rate = self.cap.get(cv2.CAP_PROP_FPS)
-        print("video frame rate {} in file".format(rate))
+        print("video frame rate {} in {}".format(rate, video_filename))
         if rate < 5:
             rate = 25
         rate *= rate_multiplier
@@ -23,7 +23,7 @@ class VideoManager(object):
             finish_id = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) - 1)
         else:
             finish_id = min(finish_id, int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) - 1))
-        print('start {} finish {}'.format(start_id, finish_id))
+        print('video frame start index {} finish index {}.'.format(start_id, finish_id))
         self.finish_id = finish_id
         self.current_id = start_id
 

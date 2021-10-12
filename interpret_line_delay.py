@@ -408,7 +408,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     projected = calibrateCamera.projectPoints(extremes, R_CW, t_CW, K)
     drawPoints(projected, undistorted_rolling_leds)
     roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
-    print("rectified top left bottom right {} in pixels".format(roi_rectified_px))
+    print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
 
     # get circle distance in pixels in the rectified image
     circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
@@ -479,7 +479,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
                     # print('New block with segment {} at row {}'.format(segmentlist[si], r))
                     blocklists.append(TiltedBlock(r, segmentlist[si]))
 
-    print("Number of bright bands {}".format(len(blocklists)))
+    print("Found {} bright bands in the rolling LED image.".format(len(blocklists)))
 
     # Initialize the boundary search line for both left and right contour.
     rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
@@ -586,7 +586,6 @@ def main():
         right = boundingbox_widget.image_coordinates[-1][0]
         bottom = boundingbox_widget.image_coordinates[-1][1]
         args.roi = [top, left, bottom, right]
-    print("args roi {}".format(args.roi))
 
     linedelay = compute_line_delay(image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
     if DEBUG:
