@@ -90,9 +90,13 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
         for nid, neig in enumerate(neighbors):
             if distance_list[index][nid] < expected_diagonal_dist + dist_tolerance:
                 culled_neighbors.append(neig)
-                culled_distances.append(distance_list[index][nid])
+                # xdist = abs(circle_centers[index, 0] - circle_centers[neig, 0])
+                dist = distance_list[index][nid]
+                culled_distances.append(dist)
         culled_neighbor_list.append(culled_neighbors)
-        culled_distance_list.append(culled_distances)
+        culled_distance_list.extend(culled_distances)
+    refined_dist = np.median(culled_distance_list)
+    print("Refined circle center distance in pixels {:.2f}".format(refined_dist))
 
     # find largest connected component of circles
     numcircles = circle_centers.shape[0]
@@ -162,7 +166,7 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
                                   "Try to adjust the circle distance!".\
                                 format(neighbor, coordinates[neighbor], expected_coord)
                             warnings.warn(msg)
-                            return np.full((numcircles, 2), SENTINEL, dtype=int)
+                            return np.full((numcircles, 2), SENTINEL, dtype=int), refined_dist
                     else:
                         coordinates[neighbor, :] = expected_coord
                         queue.append(neighbor)
@@ -191,7 +195,7 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
     if valid_coordinates == 0:
         warnings.warn('Unable to find valid coordinates for circles in the max component.'
                       ' Try to adjust the circle distance!')
-        return coordinates, expected_circle_dist
+        return coordinates, refined_dist
 
     center_pixels /= valid_coordinates
     center_coordinates /= valid_coordinates
@@ -211,7 +215,7 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
         else:
             print("Coordinate not close to integer {}, {}".format(circle_coord[0], circle_coord[1]))
 
-    return coordinates, expected_circle_dist
+    return coordinates, refined_dist
 
 
 def boundingRect(coordinates):

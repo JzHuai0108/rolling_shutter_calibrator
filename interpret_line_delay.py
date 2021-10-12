@@ -160,6 +160,7 @@ def cost_at_boundary(coef, grey_img, halfbandlen, minbandlen, leftcontour):
     a,b = argmax mean(I(S_b(a, b)) - mean(I(S_d(a, b))) = argmax f(a, b)
     where a,b are the coefficients for the line we are trying to fit to the boundary of
     the bright side S_b(a,b) and the dark side S_d(a, b), I(x) is the intensity at pixel x.
+
     :param coef: [a, b] coefficient of the line x = a * y + b, x for columns, y for rows.
     :param grey_img: the grey image
     :param halfbandlen: half of the rough length of a bright band, e.g., 50
@@ -282,21 +283,15 @@ class TiltedBlock(object):
         else:
             return getContour(self.rightPointList)
 
-    def belongToBlock(self, rowId, newSegment, maxShift):
+    def distanceToSegment(self, rowId, newSegment):
         """
-        Does the new segment belong to this block?
+        The Mahantan distance between the frontier and newSegment center.
         :param rowId:
         :param newSegment:
         :return:
         """
-        # check distance between the newSegment and frontier
-        dm = newSegment[0] + newSegment[1] - (self.frontier[0] + self.frontier[1])
-        # IOU = (min(newSegment[1],self.frontier[1]) - max(newSegment[0],self.frontier[0])) / \
-        #     (max(newSegment[1],self.frontier[1]) - min(newSegment[0],self.frontier[0]))
-        # print(IOU)
-        if abs(dm * 0.5) > maxShift:
-            return False
-        return True
+        return abs((newSegment[0] + newSegment[1]) - (self.frontier[0] + self.frontier[1])) * 0.5 + \
+               rowId - self.frontierRow
 
     def updateFrontier(self, rowId, newSegment=None):
         """
@@ -305,7 +300,10 @@ class TiltedBlock(object):
         :param newSegment:
         :return:
         """
-        assert rowId >= self.frontierRow + 1
+        assert rowId >= self.frontierRow + 1, ("Inconsistent frontier row {} and new row {}. "
+                                               "Are you updating a block's frontier with two segments "
+                                               "at the same row?".format(self.frontierRow, rowId))
+
         self.frontierRow = rowId
         if newSegment:
             # remember that moving to the right is allowed, but not left,
@@ -363,23 +361,15 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     2. estimate the camera intrinsics and extrinsics with these cicle centers,
     3. rectifiy image_rolling_leds.
     4. find the tilted side of the LED light clusters, and fit a line to it, denote the line by L.
-    5. the line delay can be computed by d = t_led / (tan(theta) * circle_distance)
-     where theta is the angle between the line and the x axis.
+    5. the line delay can be computed by d = t_led * tan(theta) / (circle distance along x)
+     where theta is the angle between the line and the y axis.
 
-    For step 4, we need to optimize a function
-    a,b = argmax mean(I(S_b(a, b))) - mean(I(S_d(a, b))) = argmax f(a, b)
-    where a,b are the coefficients for the line we are trying to fit to the boundary of
-    the bright side S_b(a,b) and the dark side S_d(a, b), I(x) is the intensity at pixel x.
-    You may use some optimization routines without computing gradient, referring to
-    https://stackoverflow.com/questions/26739550/optimize-a-function-in-scipy-without-explicitly-defining-the-gradient
-    You just need to define the cost function f.
-
-    :param image_all_leds_on: image where all LEDs are on, h x w x 3
-    :param image_rolling_leds: image where the LED columns are rolling on, h x w x 3
-    :param led_time: the duration a LED light is bright.
-    :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on
+    :param image_all_leds_on: image where all LEDs are on, h x w x 3, used for rectifying the image.
+    :param image_rolling_leds: image where the LED columns are rolling on, h x w x 3, used for fitting the slanted line.
+    :param led_time: the duration a LED light is bright in milliseconds.
+    :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on.
     :param debug_dir: directory to save the debug info
-    :return: line_delay: in the same unit as led_time
+    :return: line_delay: in the same unit as led_time.
     """
     height = image_all_leds_on.shape[0]
     width = image_all_leds_on.shape[1]
@@ -387,14 +377,14 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
         "The image with all LEDs on and the image of rolling columns of LEDs should have the same shape"
 
     # 1.detect circles on the LED panel
-    circles = findCircles.find_circles_mser(image_all_leds_on, roi)
+    circles = findCircles.find_circles_mser(image_all_leds_on, roi, draw_result=DEBUG)
     numPoints = len(circles)
     # 2.identify coordinates of circles
     centers = np.zeros((numPoints, 2), dtype=np.float32)
     for index, c in enumerate(circles):
         centers[index, 0] = c.pt[0]
         centers[index, 1] = c.pt[1]
-    coordinates, _ = kNearestNeighbor.assignCoordinatesToPoints(centers, -1)
+    coordinates, circle_xdist = kNearestNeighbor.assignCoordinatesToPoints(centers, -1)
     drawCoordinates(circles, coordinates, image_all_leds_on)
 
     objp = np.zeros((1, numPoints, 3), np.float32)
@@ -461,20 +451,33 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
                 cv2.imshow("Frontier", rectangle_red)
                 cv2.waitKey(5)
 
-            # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks
-            if not blocklists:
-                for seg in segmentlist:
-                    blocklists.append(TiltedBlock(r, seg))
-            else:
-                for seg in segmentlist:
-                    mark = 0
-                    for block in blocklists:
-                        if block.belongToBlock(r, seg, circle_distance * 1.2):
-                            mark = 1
-                            block.updateFrontier(r, seg)
-                            break
-                    if mark == 0:
-                        blocklists.append(TiltedBlock(r, seg))
+            # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks.
+            # Here we use a simplistic approach to solve the Hungarian problem,
+            # assuming that two segments will not be assigned to the same block.
+            segmentToBlock = []
+            for seg in segmentlist:
+                distanceToBlock = []
+                for block in blocklists:
+                    distanceToBlock.append(block.distanceToSegment(r, seg))
+                minblock = -1
+                mindistance = 1e9
+                for di, dist in enumerate(distanceToBlock):
+                    if dist < mindistance:
+                        minblock = di
+                        mindistance = dist
+
+                if mindistance < circle_distance * 2.2:
+                    segmentToBlock.append(minblock)
+                else:
+                    segmentToBlock.append(-1)
+
+            for si, bi in enumerate(segmentToBlock):
+                if bi >= 0:
+                    # print('Update frontier with segment {} for block {} at row {}'.format(segmentlist[si], bi, r))
+                    blocklists[bi].updateFrontier(r, segmentlist[si])
+                else:
+                    # print('New block with segment {} at row {}'.format(segmentlist[si], r))
+                    blocklists.append(TiltedBlock(r, segmentlist[si]))
 
     print("Number of bright bands {}".format(len(blocklists)))
 
@@ -483,11 +486,12 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     cv2.destroyAllWindows()
 
     linedelaylist = []
+    refinedlinedelaylist = []
     for bi, block in enumerate(blocklists):
         for side in range(2):
             pointList = block.getContour(side)
             rect = cv2.minAreaRect(pointList)
-            if rect[1][0] < circle_distance or rect[1][1] < circle_distance:
+            if rect[1][0] < circle_distance * 2 and rect[1][1] < circle_distance * 2:
                 continue
             box = cv2.boxPoints(rect)
             boxint = np.int0(box.round())
@@ -509,24 +513,25 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
             b = box[corner][0] - a * box[corner][1]
             coef_c = np.array([a, b])
 
-            linedelay = led_time * coef_c[0] / circle_distance
+            linedelay = led_time * coef_c[0] / circle_xdist
             print("Line delay from minAreaRect at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
+            linedelaylist.append(linedelay)
 
             # res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
             #                method='L-BFGS-B', bounds=[(0, np.tan(75 * np.pi / 180)), (coef_c[1] - 10, coef_c[1] + 10)],
             #                options={'ftol': 1e-6, 'disp': True})
-            res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
+            res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 7, side == 0),
                            method='Powell', bounds=None,
-                           options={'xtol': 1e-4, 'disp': True})
-            linedelay = led_time * res.x[0] / circle_distance
+                           options={'xtol': 1e-4, 'disp': DEBUG})
+            linedelay = led_time * res.x[0] / circle_xdist
             print("Refined line delay at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
             if DEBUG:
                 view = drawline_cv(res.x, image, (0, height - 1))
                 cv2.imshow("Refined boundary", view)
                 cv2.waitKey()
-
-            linedelaylist.append(linedelay)
-
+            refinedlinedelaylist.append(linedelay)
+    print("Median line delay by minAreaRect {} ms, after refinement {} ms.".format(
+        np.median(linedelaylist), np.median(refinedlinedelaylist)))
     return np.median(linedelaylist)
 
 
@@ -585,7 +590,7 @@ def main():
 
     linedelay = compute_line_delay(image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
     if DEBUG:
-        print('Found line delay {} ms.'.format(linedelay))
+        print('Found line delay {:.6f} ms.'.format(linedelay))
 
     cv2.destroyAllWindows()
 

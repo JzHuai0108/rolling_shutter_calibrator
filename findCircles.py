@@ -48,6 +48,7 @@ def suppress(fs, x):
         if (f.size > x.size) and (dist < f.size / 2):
             return True
 
+
 def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
     """
     find circles in the red channel of an image with the MSER.
@@ -115,7 +116,6 @@ def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
         vis[:h, w + 5:w * 2 + 5] = circle_img
 
         cv2.imshow("Detected circles", circle_img)
-        # cv2.imwrite("circles.jpg", circle_img)
         cv2.waitKey()
 
     return sfs
