@@ -23,7 +23,9 @@ class ArgumentParser(object):
 
     def __init__(self):
         self.__parser = argparse.ArgumentParser(
-            description='Run rolling shutter test')
+            description='Run rolling shutter test. \n'
+                        'Example 1: --video /2020_11_15_12_36_08/GTVE7805.MP4 -l 3 '
+                        '--frame_all_led_on 5 --frame_rolling_led 10 -d\n')
         self.__parser.add_argument(
             '-d',
             '--debug',
@@ -271,6 +273,10 @@ class TiltedBlock(object):
         self.frontier = frontier  # the segment belonging to this block on the frontier row
         self.leftPointList = [[frontierRow, frontier[0]]]
         self.rightPointList = [[frontierRow, frontier[1]]]
+        self.color = list(np.random.choice(range(255), size=3))
+
+    def __str__(self):
+        return "frontier row {}, frontier colrange {}".format(self.frontierRow, self.frontier)
 
     def getContour(self, side):
         """
@@ -435,7 +441,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
     # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
     if DEBUG:
-        cv2.imshow("binary_red", binary_red)
+        cv2.imshow("Binary red channel", binary_red)
         cv2.waitKey()
     rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
 
@@ -446,11 +452,6 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
         # find the bright segments assuming that the segments are separated by at least two circle distances,
         segmentlist = findSegmentsInRow(binary_red, r, 2 * circle_distance, 10)
         if segmentlist:
-            if DEBUG:
-                cv2.rectangle(rectangle_red, (segmentlist[-1][0], r), (segmentlist[-1][1], r), (0,255,0))
-                cv2.imshow("Frontier", rectangle_red)
-                cv2.waitKey(5)
-
             # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks.
             # Here we use a simplistic approach to solve the Hungarian problem,
             # assuming that two segments will not be assigned to the same block.
@@ -478,9 +479,17 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
                 else:
                     # print('New block with segment {} at row {}'.format(segmentlist[si], r))
                     blocklists.append(TiltedBlock(r, segmentlist[si]))
+                    segmentToBlock[si] = len(blocklists) - 1
 
+            if DEBUG:
+                for si, bi in enumerate(segmentToBlock):
+                    color = blocklists[bi].color
+                    cv2.rectangle(rectangle_red, (segmentlist[si][0], r), (segmentlist[si][1], r), color)
+                cv2.imshow("Frontier", rectangle_red)
+                cv2.waitKey(10)
     print("Found {} bright bands in the rolling LED image.".format(len(blocklists)))
-
+    if DEBUG:
+        cv2.waitKey()
     # Initialize the boundary search line for both left and right contour.
     rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
     cv2.destroyAllWindows()
@@ -530,16 +539,15 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
                 cv2.imshow("Refined boundary", view)
                 cv2.waitKey()
             refinedlinedelaylist.append(linedelay)
-    print("Median line delay by minAreaRect {} ms, after refinement {} ms.".format(
-        np.median(linedelaylist), np.median(refinedlinedelaylist)))
-    return np.median(linedelaylist)
+
+    print("Image width {} height {}, median line delay by minAreaRect {:.3f} us, after refinement {:.3f} us, "
+          "refined readout time {:.2f} ms.".format(width, height, np.median(linedelaylist) * 1000,
+                                               np.median(refinedlinedelaylist) * 1000,
+                                               np.median(refinedlinedelaylist) * height))
+    return np.median(refinedlinedelaylist)
 
 
 def main():
-    """
-    run example: interpret_line_delay.py -l 0.03 -i 2020_07_15_19_21_19/raw/00010.jpg -d
-    :return:
-    """
     global DEBUG
     parser = ArgumentParser()
     args = parser.parse_args()
@@ -588,8 +596,6 @@ def main():
         args.roi = [top, left, bottom, right]
 
     linedelay = compute_line_delay(image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
-    if DEBUG:
-        print('Found line delay {:.6f} ms.'.format(linedelay))
 
     cv2.destroyAllWindows()
 
