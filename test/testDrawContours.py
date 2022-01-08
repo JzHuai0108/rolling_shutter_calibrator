@@ -1,6 +1,8 @@
 # https://www.geeksforgeeks.org/find-co-ordinates-of-contours-using-opencv-python/
 # Python code to find the co-ordinates of
 # the contours detected in an image.
+# Python2 and python3 have different notations for the ordering of the box points of the min area rect.
+
 import numpy as np
 import cv2
 
@@ -26,31 +28,28 @@ contours, hierarchy = cv2.findContours(threshold, cv2.RETR_TREE,
                                        cv2.CHAIN_APPROX_SIMPLE)[-2:]
 
 # Going through every contours found in the image.
-for cnt in contours:
+for ci, cnt in enumerate(contours):
     r = cv2.minAreaRect(cnt)
     boxorig = cv2.boxPoints(r)
     box = np.int0(boxorig.round())
     cv2.drawContours(img2, [box], 0, 255, -1)
     cv2.drawContours(img2, [box], 0, 0, 4)
 
+    cv2.putText(img2, 'box ' + str(ci), (int(r[0][0]), int(r[0][1])),
+                font, 0.5, (255, 255, 255))
+    print('rect {}: {}'.format(ci, r))
     for i, j in enumerate(box):
         x = j[0]
         y = j[1]
 
         # String containing the co-ordinates.
-        string = str(x) + " " + str(y)
+        string = str(i) + ':' + str(x) + "," + str(y)
 
-        if i == 0:
-            # text on topmost co-ordinate.
-            cv2.putText(img2, "Arrow tip", (x, y),
-                        font, 0.5, (255, 0, 0))
-        else:
-            # text on remaining co-ordinates.
-            cv2.putText(img2, string, (x, y),
-                        font, 0.5, (0, 255, 0))
+        cv2.putText(img2, string, (x, y),
+                    font, 0.5, (0, 255, 0))
 
 # Showing the final image.
-cv2.imshow('image2', img2)
+cv2.imshow('Indexed minarearect corners', img2)
 
 # Exiting the window if 'q' is pressed on the keyboard.
 if cv2.waitKey(0) & 0xFF == ord('q'):

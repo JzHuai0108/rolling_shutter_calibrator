@@ -5,12 +5,11 @@ compute line delay with an image of a LED panel captured by a rolling shutter ca
 """
 
 import argparse
-import sys
+import time
 
 import cv2
 import numpy as np
 from scipy.optimize import minimize
-import matplotlib.pyplot as plt
 
 import calibrateCamera
 import findCircles

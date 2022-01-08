@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 import math
 
 import cv2
@@ -75,7 +75,9 @@ def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
         detector = cv2.MSER_create()
 
     fs = detector.detect(red_img) # use 3 channel original image causes worse results.
-    fs.sort(key=lambda x: -x.size)
+    fs = sorted(fs, key=lambda x: -x.size)
+    # for i, x in enumerate(fs):
+    #     print('Circle {}: {}, {}, {}'.format(i, x.pt[0], x.pt[1], x.size))
 
     sfs = [x for x in fs if not suppress(fs, x)]
 
@@ -116,7 +118,8 @@ def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
         vis[:h, w + 5:w * 2 + 5] = circle_img
 
         cv2.imshow("Detected circles", circle_img)
-        cv2.waitKey()
+        cv2.waitKey(1000)
+        cv2.destroyAllWindows()
 
     return sfs
 
