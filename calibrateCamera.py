@@ -1,5 +1,5 @@
+#!/usr/bin/env python3
 import cv2
-assert cv2.__version__[0] == '3', 'The fisheye module requires opencv version >= 3.0.0'
 import numpy as np
 
 
@@ -33,13 +33,15 @@ def calibrate_camera(objp, corners, img_shape):
     #     (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
     # )
 
-    calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST + cv2.CALIB_FIX_K3
+    calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST + cv2.CALIB_FIX_K3 + cv2.CALIB_FIX_PRINCIPAL_POINT + cv2.CALIB_FIX_ASPECT_RATIO
     rms, K, D, rvecs, tvecs = cv2.calibrateCamera(
         objpoints,
         imgpoints,
-        img_shape,
-        calibration_flags,
-        (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
+        imageSize = img_shape,
+        cameraMatrix = None,
+        distCoeffs = None,
+        flags = calibration_flags,
+        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
     )
 
     R_CW, _ = cv2.Rodrigues(rvecs[0])
