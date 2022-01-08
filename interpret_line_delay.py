@@ -130,9 +130,8 @@ def drawCoordinates(circles, coordinates, img):
         vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
         vis[:h, :w] = img
         vis[:h, w + 5:w * 2 + 5] = circle_img
-
         cv2.imshow("Circle center coordinates", circle_img)
-        cv2.waitKey()
+        cv2.waitKey(WAITKEY)
 
 
 def drawline_cv(coef, img, yrange):
@@ -178,10 +177,10 @@ def drawPoints(pts, img):
     if DEBUG:
         vis = img.copy()
         for pt in pts:
-            vis = cv2.circle(vis, (pt[0], pt[1]), radius, color, thickness)
+            vis = cv2.circle(vis, (int(pt[0]), int(pt[1])), radius, color, thickness)
 
         cv2.imshow("Projected world points", vis)
-        cv2.waitKey()
+        cv2.waitKey(WAITKEY)
 
 
 def cost_at_boundary(coef, grey_img, halfbandlen, minbandlen, leftcontour):
@@ -441,6 +440,8 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     extremes = np.array([lefttop, rightbottom])
     projected = calibrateCamera.projectPoints(extremes, R_CW, t_CW, K)
     drawPoints(projected, undistorted_rolling_leds)
+    cv2.destroyAllWindows()
+
     roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
     print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
 
@@ -448,6 +449,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
     circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_world_coords[3] - roi_world_coords[1])
     circle_distance = (circle_dist_x + circle_dist_y) * 0.5
+    circle_diameter = circle_distance * 5 / 8  # on the LED panel v4, circle distance is 8 mm, circle diamater is 5 mm.
     print("Circle distance in the rectified image along x {:.3f} along y {:.3f} mean {:.3f}".
           format(circle_dist_x, circle_dist_y, circle_distance))
 
@@ -469,8 +471,13 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
     # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
     if DEBUG:
-        cv2.imshow("Binary red channel", binary_red)
-        cv2.waitKey()
+        h, w = binary_red.shape
+        vis = np.zeros((h, w * 2 + 5), np.uint8)
+        vis[:h, :w] = crop_red
+        vis[:h, w + 5:w * 2 + 5] = binary_red
+        cv2.imshow("Red channel and its binary", vis)
+        cv2.waitKey(WAITKEY)
+
     rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
 
     rows = binary_red.shape[0]
@@ -612,8 +619,8 @@ def main():
             cv2.imshow(winname, boundingbox_widget.show_image())
             key = cv2.waitKey(1)
 
-            # Close program with keyboard 'q'
-            if key == ord('q'):
+            # Close program with keyboard 'q' or 'Esc'
+            if key == ord('q') or key ==  ord('Q') or key == 27:
                 cv2.destroyAllWindows()
                 break
 
