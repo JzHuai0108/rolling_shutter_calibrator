@@ -497,7 +497,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     # for each row of the rectified ROI
     for r in range(rows):
         # find the bright segments assuming that the segments are separated by at least two circle distances,
-        segmentlist = findSegmentsInRow(binary_red, r, 2 * circle_distance, 10)
+        segmentlist = findSegmentsInRow(binary_red, r, 2 * circle_distance, 3)
         if segmentlist:
             # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks.
             # Here we use a simplistic approach to solve the Hungarian problem,
@@ -514,7 +514,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
                         minblock = di
                         mindistance = dist
 
-                if mindistance < circle_distance * 2.2:
+                if mindistance < circle_distance * 1.5:
                     segmentToBlock.append(minblock)
                 else:
                     segmentToBlock.append(-1)
