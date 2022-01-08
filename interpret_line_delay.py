@@ -629,10 +629,65 @@ def main():
         right = boundingbox_widget.image_coordinates[-1][0]
         bottom = boundingbox_widget.image_coordinates[-1][1]
         args.roi = [top, left, bottom, right]
+        cv2.destroyAllWindows()
 
-    linedelay = compute_line_delay(image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
+    stream = open(args.outputfile, 'a')
+    width = image_all_led.shape[1]
+    height = image_all_led.shape[0]
+    if args.video:
+        stream.write('#video: {}, image width {}, height {}\n'.format(args.video, width, height))
+        stream.write('#id of the image with all LEDs on {}\n'.format(frame_all_led_on_id))
+        stream.write('#image id,box id,line delay(us),refined line delay(us),rect height(px),is_best?,elapsed time(sec)\n')
+        video_manager = VideoManager.VideoManager(args.video)
 
-    cv2.destroyAllWindows()
+        found, image_rolling_led = video_manager.frameAt(frame_rolling_led_id)
+        image_count = 0
+        while found and image_count < args.maxframes:
+            start = time.time()
+            delays, refineddelays, sizes = compute_line_delay(
+                image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
+            end = time.time()
+            if len(delays):
+                bestid = np.argmax(sizes)
+                for i, l in enumerate(delays):
+                    stream.write('{},{},{:.3f},{:.3f},{:.1f},{:d},{:.3f}\n'.format(
+                        video_manager.current_id - 1, i, l * 1000, refineddelays[i] * 1000,
+                        sizes[i], i == bestid, end - start))
+
+                print("Image {}, best line delay by minAreaRect {:.3f} us, after refinement {:.3f} us, "
+                      "refined readout time {:.2f} ms.".format(video_manager.current_id - 1,
+                                                               delays[bestid] * 1000,
+                                                               refineddelays[bestid] * 1000,
+                                                               refineddelays[bestid] * height))
+            else:
+                print("Failed to estimate line delay for image {}!".format(video_manager.current_id - 1))
+            cv2.destroyAllWindows()
+            found, image_rolling_led = video_manager.nextFrame()
+            image_count += 1
+        video_manager.close()
+    elif args.frame_pair:
+        stream.write('#image with all LEDs on: {}, image width {}, height {}\n'.format(args.frame_pair[0], width, height))
+        stream.write('#image with rolling LEDs: {}\n'.format(args.frame_pair[1]))
+        stream.write(
+            '#image id,box id,line delay(us),refined line delay(us),rect height(px),is_best?,elapsed time(sec)\n')
+        start = time.time()
+        delays, refineddelays, sizes = compute_line_delay(
+            image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
+        end = time.time()
+        if len(delays):
+            bestid = np.argmax(sizes)
+            for i, l in enumerate(delays):
+                stream.write('{},{},{:.3f},{:.3f},{:.1f},{:d},{:.3f}\n'.format(
+                    1, i, l * 1000, refineddelays[i] * 1000, sizes[i], i == bestid, end-start))
+
+            print("Image {}, best line delay by minAreaRect {:.3f} us, after refinement {:.3f} us, "
+                  "refined readout time {:.2f} ms.".format(args.frame_pair[1],
+                                                           delays[bestid] * 1000,
+                                                           refineddelays[bestid] * 1000,
+                                                           refineddelays[bestid] * height))
+        else:
+            print("Failed to estimate line delay for image {}!".format(args.frame_pair[1]))
+        cv2.destroyAllWindows()
 
 
 if __name__ == '__main__':

@@ -52,7 +52,7 @@ class VideoManager(object):
         h, w = frame.shape[:2]
         if h > w:
             frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
-
+        self.current_id = frameId + 1
         return True, frame
 
 
