@@ -42,12 +42,31 @@ class ArgumentParser(object):
             help=('how many milliseconds each column of the LED array is '
                   'lit for'))
         self.__parser.add_argument(
+            '-x',
+            '--maxframes',
+            type=int,
+            default=100,
+            help=('How many images of rolling LEDs will be processed at maximum? '
+                  '(default: %(default)s)'))
+        self.__parser.add_argument(
+            '-k',
+            '--waitkey',
+            type=int,
+            default=1000,
+            help=('how many milliseconds to show a display during debug. '
+                  'If <=0, will wait until a key is pressed (default: %(default)s)'))
+        self.__parser.add_argument(
             '-o',
             '--debug_dir',
+            default='',
             help=('write debugging information in a folder in the '
                   'specified directory.  Otherwise, the system\'s default '
                   'location for temporary folders is used.  --debug must '
                   'be specified along with this argument.'))
+        self.__parser.add_argument(
+            '--outputfile',
+            default='rscam-calib-led.log',
+            help='write rolling shutter parameters to this file (default: %(default)s).')
         self.__parser.add_argument(
             '--roi',
             nargs=4,
@@ -60,12 +79,22 @@ class ArgumentParser(object):
             '--frame_all_led_on',
             type=float,
             default=1.0,
-            help=('Time of a frame with all LEDs on in the video. (default: %(default)s)'))
+            help='Time of a frame with all LEDs on in the video. (default: %(default)s)')
         self.__parser.add_argument(
             '--frame_rolling_led',
             type=float,
             default=25.0,
-            help=('Time of a frame with columns of LEDs rolling in the video. (default: %(default)s)'))
+            help='Time of a frame with columns of LEDs rolling in the video. (default: %(default)s)')
+        self.__parser.add_argument(
+            '--frame_all_led_on_id',
+            type=int,
+            default=None,
+            help='Id of a frame with all LEDs on in the video. (default: %(default)s)')
+        self.__parser.add_argument(
+            '--frame_rolling_led_id',
+            type=int,
+            default=None,
+            help='Id of a frame with columns of LEDs rolling in the video. (default: %(default)s)')
 
         self.__parser.add_argument('--frame_pair', type=str, nargs=2, help=(
             'path of the image with all leds on, and path of the image with rolling LEDs columnwise'))
