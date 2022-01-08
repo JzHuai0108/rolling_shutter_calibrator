@@ -373,6 +373,9 @@ def findSegmentsInRow(grayimage, row, mingap, minlen):
         else:
             if beg == -1:
                 beg = c
+    if beg != -1:  # consider the last white segment
+        if width - beg > minlen:
+            Segments.append([beg, width - 1])
 
     result = []
     for i in range(len(Segments)):
