@@ -376,9 +376,9 @@ class TiltedBlock(object):
         return abs((newSegment[0] + newSegment[1]) - (self.frontier[0] + self.frontier[1])) * 0.5 + \
                rowId - self.frontierRow
 
-    def updateFrontier(self, rowId, newSegment=None):
+    def updateFrontier(self, rowId, newSegment):
         """
-
+        update the block's frontier with a new segment
         :param rowId:
         :param newSegment:
         :return:
@@ -388,16 +388,9 @@ class TiltedBlock(object):
                                                "at the same row?".format(self.frontierRow, rowId))
 
         self.frontierRow = rowId
-        if newSegment:
-            # remember that moving to the right is allowed, but not left,
-            # if newSegment[0] < self.frontier[0] + 10:
-            #     return
-            # print(self.frontierRow)
-            self.frontier = newSegment
-            # also record the left and right points where moves to the right occur.
-            # These left points (right points) are contours used for finding the min area rects.
-            self.leftPointList.append([rowId, newSegment[0]])
-            self.rightPointList.append([rowId, newSegment[1]])
+        self.frontier = newSegment
+        self.leftPointList.append([rowId, newSegment[0]])
+        self.rightPointList.append([rowId, newSegment[1]])
 
 
 def findSegmentsInRow(grayimage, row, mingap, minlen):
@@ -465,6 +458,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     :param image_rolling_leds: image where the LED columns are rolling on, h x w x 3, used for fitting the slanted line.
     :param led_time: the duration a LED light is bright in milliseconds.
     :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on.
+    :param method 0 minAreaRect fitting, 1 convexHull fitting
     :param debug_dir: directory to save the debug info
     :return: line_delay: in the same unit as led_time.
     """
@@ -544,10 +538,10 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
 
     rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
 
-    rows = binary_red.shape[0]
+    crop_h = binary_red.shape[0]
     blocklists = []
     # for each row of the rectified ROI
-    for r in range(rows):
+    for r in range(crop_h):
         # find the bright segments assuming that the segments are separated by at least two circle distances,
         segmentlist = findSegmentsInRow(binary_red, r, 2 * circle_distance, 3)
         if segmentlist:
@@ -753,9 +747,10 @@ def main():
         while found and image_count < args.maxframes:
             start = time.time()
             delays, refineddelays, sizes = compute_line_delay(
-                image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
+                image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.debug_dir)
             end = time.time()
             if len(delays):
+                image_count += 1
                 bestid = np.argmax(sizes)
                 for i, l in enumerate(delays):
                     stream.write('{},{},{:.3f},{:.3f},{:.1f},{:d},{:.3f}\n'.format(
@@ -771,8 +766,9 @@ def main():
                 print("Failed to estimate line delay for image {}!".format(video_manager.current_id - 1))
             cv2.destroyAllWindows()
             found, image_rolling_led = video_manager.nextFrame()
-            image_count += 1
+            stream.flush()
         video_manager.close()
+        stream.close()
     elif args.frame_pair:
         stream.write('#image with all LEDs on: {}, image width {}, height {}\n'.format(args.frame_pair[0], width, height))
         stream.write('#image with rolling LEDs: {}\n'.format(args.frame_pair[1]))
@@ -780,7 +776,7 @@ def main():
             '#image id,box id,line delay(us),refined line delay(us),rect height(px),is_best?,elapsed time(sec)\n')
         start = time.time()
         delays, refineddelays, sizes = compute_line_delay(
-            image_all_led, image_rolling_led, args.led_time, args.roi, args.debug_dir)
+            image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.debug_dir)
         end = time.time()
         if len(delays):
             bestid = np.argmax(sizes)
@@ -795,6 +791,8 @@ def main():
                                                            refineddelays[bestid] * height))
         else:
             print("Failed to estimate line delay for image {}!".format(args.frame_pair[1]))
+        stream.flush()
+        stream.close()
         cv2.destroyAllWindows()
 
 
