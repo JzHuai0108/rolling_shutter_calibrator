@@ -442,7 +442,161 @@ def is_in_image(point, w, h, pad = 0):
     return -pad <= point[0] <= w + pad - 1 and -pad <= point[1] <= h + pad - 1
 
 
-def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, debug_dir):
+def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol, side, bi):
+    """
+    find the segments on the convex hull that support the slanted line hypothesis
+    :param pointList:
+    :param binary_red:
+    :param circle_distance:
+    :param angle_tol: max difference between orientations of line segments in one group, in radians.
+    :param side: 0 for left, 1 for right
+    :param bi:block inddex
+    :return:
+    """
+    hull = cv2.convexHull(pointList, clockwise=False)
+    if hull.shape[0] < 4:
+        print('Not valid hull found for contour at side {} of band {}.'.format(side, bi))
+        return None, None
+
+    thetalist = []  # turning angles for (0, -1), (1, 0), ..., (n-1, n-2)
+    dxy = hull[0, 0, :] - hull[-1, 0, :]
+    thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
+    for i in range(1, hull.shape[0]):
+        dxy = hull[i, 0, :] - hull[i-1, 0, :]
+        thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
+
+    if DEBUG:
+        for i, val in enumerate(thetalist):
+            print('{}: theta {:.2f} len {:.2f}'.format(i, val[0] * 180 / math.pi, val[1]))
+
+    # [last theta's index, last theta, accum number of thetas, accum theta, accum length]
+    thetavotes = [[0, thetalist[0][0], 1, thetalist[0][0], thetalist[0][1]]]
+
+    for i in range(1, len(thetalist)):
+        if abs(thetalist[i][0] - thetavotes[-1][1]) > angle_tol:
+            thetavotes.append([i, thetalist[i][0], 1, thetalist[i][0], thetalist[i][1]])
+        else:
+            thetavotes[-1][1] = thetalist[i][0]
+            thetavotes[-1][2] += 1
+            thetavotes[-1][3] += thetalist[i][0]
+            thetavotes[-1][4] += thetalist[i][1]
+
+    maxid = len(thetavotes)
+    maxlen = 0
+    checksum = 0
+    for i, val in enumerate(thetavotes):
+        if val[2] >= 2 and maxlen < val[4]:
+            maxlen = val[4]
+            maxid = i
+
+        checksum += val[2]
+        if DEBUG:
+            print('{}: ref index {} ref theta {:.2f} num {:d} accum theta {:.2f} accum len {:.2f}'.format(
+                  i, val[0], val[1] * 180 / math.pi, val[2], val[3] * 180 / math.pi, val[4]))
+    assert checksum == len(thetalist)
+
+    if maxid == len(thetavotes):
+        print('No valid theta found have more than 1 votes!')
+        return None, None
+    if maxlen < 2 * circle_distance:
+        print('Support segment length {} < {}'.format(maxlen, 2 * circle_distance))
+        return None, None
+
+    # check that the supporting segments are not too close to border
+    padding = circle_distance
+    startpointid = thetavotes[maxid][0] - 1
+    if startpointid == -1:
+        supportpoints = hull[0:thetavotes[maxid][2], 0, :]
+        supportpoints = np.vstack((hull[-1, 0, :], supportpoints))
+    else:
+        supportpoints = hull[startpointid:(thetavotes[maxid][0] + thetavotes[maxid][2]), 0, :]
+
+    crop_h, crop_w = binary_red.shape
+    supportcenter = np.mean(supportpoints, 0)
+    if supportcenter[0] < padding or supportcenter[1] < padding or \
+            supportcenter[0] > crop_w - padding or supportcenter[1] > crop_h - padding:
+        if DEBUG:
+            print("Contour at side {} of band {} discarded for "
+                  "its contour supporting center x {:.2f} or y {:.2f} to border < {:.2f}.".format(
+                side, bi, supportcenter[0], supportcenter[1], padding))
+        return None, None
+
+    theta = thetavotes[maxid][3] / thetavotes[maxid][2]
+    if theta < 0:
+        theta += math.pi
+    thetadeg = theta * 180 / math.pi
+    print('Contour check found theta {:.2f} deg.'.format(thetadeg))
+    if thetadeg < 5 or thetadeg > 85:
+        if DEBUG:
+            print("Contour at side {} of band {} discarded for "
+                  "almost vertical minAreaRect of slope {:.2f} deg.".format(
+                side, bi, thetadeg))
+        return None, None
+
+    if DEBUG:
+        drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+        color_contours = (0, 255, 0)  # green - color for contours
+        color = (0, 0, 255)  # blue - color for convex hull
+        ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
+        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
+        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
+        for i in range(hullint.shape[0]):
+            point = hullint[i, 0, :]
+            cv2.circle(drawing, point, 2, (0, 0, 255))
+        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
+        cv2.imshow("Convex hull of band {} at side {}".format(bi, side), drawing)
+        cv2.waitKey(5000)
+
+    return theta, thetavotes[maxid][4]
+
+
+def checkMinAreaRect(pointList, crop_w, crop_h, circle_diameter, side, bi):
+    rect = cv2.minAreaRect(pointList)
+    print('Crop image w {} h {}, rect x {:.2f} px, y {:.2f} px, h {:.2f} px, w {:.2f} px, '
+          'theta {:.2f} deg.'.format(crop_w, crop_h, rect[0][0], rect[0][1],
+                                     rect[1][0], rect[1][1], rect[2]))
+
+    # if the center the min area rect is too close to the border, then discard it.
+    padding = circle_diameter * 1.2
+    if rect[0][0] < padding or rect[0][1] < padding or \
+            rect[0][0] > crop_w - padding or rect[0][1] > crop_h - padding:
+        if DEBUG:
+            print("Boundary at side {} of band {} discarded for "
+                  "its minAreaRect has x {:.2f} or y {:.2f} to border < {:.2f}.".format(
+                side, bi, rect[0][0], rect[0][1], padding))
+        return None
+    minwidth = circle_diameter * 1.2
+    minheight = crop_h
+    if rect[1][1] < minwidth or rect[1][0] < minheight:
+        if DEBUG:
+            print("Boundary at side {} of band {} discarded for "
+                  "its minAreaRect has h {:.2f} < {:.2f} or w {:.2f} < {:.2f}.".format(
+                side, bi, rect[1][0], minheight, rect[1][1], minwidth))
+        return None
+    if rect[2] < 5 or rect[2] > 85:
+        if DEBUG:
+            print("Boundary at side {} of band {} discarded for "
+                  "almost vertical minAreaRect of slope {:.2f} deg.".format(
+                side, bi, rect[2]))
+        return None
+    box = cv2.boxPoints(rect)
+    inimage = []
+    for point in box:
+        inimage.append(is_in_image(point, crop_w, crop_h, circle_diameter * 1.2))
+
+    side2boxpoints = [(3, 0), (1, 2)]
+    edgestatus = inimage[side2boxpoints[side][0]] and inimage[side2boxpoints[side][1]]
+    if not edgestatus:
+        if DEBUG:
+            print("Boundary at side {} of band {} discarded for "
+                  "its minAreaRect has border points at side {}, {}, {},"
+                  " out of the image more than {:.2f}.".format(
+                side, bi, side, box[side2boxpoints[side][0]], box[side2boxpoints[side][1]], circle_diameter * 1.2))
+        return None
+    return rect
+
+
+def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, method, debug_dir):
     """
     calculate line delay given an image of a LED panel
 
@@ -590,90 +744,65 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, deb
     linedelaylist = []
     refinedlinedelaylist = []
     sizelist = []
+    crop_h, crop_w = binary_red.shape
     for bi, block in enumerate(blocklists):
         for side in range(2):
             pointList = block.getContour(side)
-            rect = cv2.minAreaRect(pointList)
-            crop_h, crop_w = binary_red.shape
-            print('Crop image w {} h {}, rect x {:.2f} px, y {:.2f} px, h {:.2f} px, w {:.2f} px, theta {:.2f} deg.'.format(
-                crop_w, crop_h, rect[0][0], rect[0][1], rect[1][0], rect[1][1], rect[2]))
-
-            # if the center the min area rect is too close to the border, then discard it.
-            padding = circle_diameter * 1.2
-            if rect[0][0] < padding or rect[0][1] < padding or \
-                    rect[0][0] > crop_w - padding or rect[0][1] > crop_h - padding:
+            if method == 1:
+                tol = math.pi / 180
+                thetaCtr, supportlength = findSupportContourSegment(pointList, binary_red,
+                                                                    circle_distance, tol, side, bi)
+                if thetaCtr is None:
+                    continue
+                linedelay = led_time * np.tan(np.pi * 0.5 - thetaCtr) / circle_xdist
+                linedelaylist.append(linedelay)
+                sizelist.append(supportlength)
+                refinedlinedelaylist.append(linedelay)
+            elif method == 0:
+                rect = checkMinAreaRect(pointList, crop_w, crop_h, circle_diameter, side, bi)
+                if rect is None:
+                   continue
+                # For python2, rect[2] is the angle in degrees between x axis and the bottom right side of the rectangle.
+                # Because y is from top to bottom, rect[2] is in [-90, 0) degrees.
+                # Also see illustrations in https://theailearner.com/tag/cv2-minarearect/
+                # For python3, rect[2] is the angle between x axis and the bottom left side of the rectangle, in [0, 90].
+                alpha = (90 - rect[2]) * np.pi / 180
+                a = np.tan(alpha)
+                linedelay = led_time * a / circle_xdist
+                print("Line delay from minAreaRect at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
                 if DEBUG:
-                    print("Boundary at side {} of band {} discarded for "
-                          "its minAreaRect has x {:.2f} or y {:.2f} to border < {:.2f}.".format(
-                        side, bi, rect[0][0], rect[0][1], padding))
-                continue
-            minwidth = circle_diameter * 1.2
-            minheight = crop_h
-            if rect[1][1] < minwidth or rect[1][0] < minheight:
-                if DEBUG:
-                    print("Boundary at side {} of band {} discarded for "
-                          "its minAreaRect has h {:.2f} < {:.2f} or w {:.2f} < {:.2f}.".format(
-                        side, bi, rect[1][0], minheight, rect[1][1], minwidth))
-                continue
-            if rect[2] < 5 or rect[2] > 85:
-                if DEBUG:
-                    print("Boundary at side {} of band {} discarded for "
-                          "almost vertical minAreaRect of slope {:.2f} deg.".format(
-                        side, bi, rect[2]))
-                continue
-            box = cv2.boxPoints(rect)
-            inimage = []
-            for point in box:
-                inimage.append(is_in_image(point, crop_w, crop_h, circle_diameter * 1.2))
-
-            side2boxpoints = [(3, 0), (1, 2)]
-            edgestatus = inimage[side2boxpoints[side][0]] and inimage[side2boxpoints[side][1]]
-            if not edgestatus:
-                if DEBUG:
-                    print("Boundary at side {} of band {} discarded for "
-                          "its minAreaRect has border points at side {}, {}, {},"
-                          " out of the image more than {:.2f}.".format(
-                        side, bi, side, box[side2boxpoints[side][0]], box[side2boxpoints[side][1]], circle_diameter * 1.2))
-                continue
-
-            # For python2, rect[2] is the angle in degrees between x axis and the bottom right side of the rectangle.
-            # Because y is from top to bottom, rect[2] is in [-90, 0) degrees.
-            # Also see illustrations in https://theailearner.com/tag/cv2-minarearect/
-            # For python3, rect[2] is the angle between x axis and the bottom left side of the rectangle, in [0, 90].
-            a = np.tan((90 - rect[2]) * np.pi / 180)
-            if side == 0:
-                corner = 3
-            else:
-                corner = 2
-            b = box[corner][0] - a * box[corner][1]
-            coef_c = np.array([a, b])
-
-            linedelay = led_time * coef_c[0] / circle_xdist
-            print("Line delay from minAreaRect at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
-            if DEBUG:
-                boxint = np.int0(box.round())
-                cv2.drawContours(rectangle_red, [boxint], 0, (0, 255, 0), 2)
-                cv2.imshow("Rectangle {}".format(side), rectangle_red)
-                cv2.waitKey(WAITKEY)
-
-            linedelaylist.append(linedelay)
-            sizelist.append(rect[1][0])
-            refinelinedelay = False
-            if refinelinedelay:
-                # res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
-                #                method='L-BFGS-B', bounds=[(0, np.tan(75 * np.pi / 180)), (coef_c[1] - 10, coef_c[1] + 10)],
-                #                options={'ftol': 1e-6, 'disp': True})
-                res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 7, side == 0),
-                               method='Powell', bounds=None,
-                               options={'xtol': 1e-4, 'disp': DEBUG})
-                linedelay = led_time * res.x[0] / circle_xdist
-                print("Refined line delay at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
-                if DEBUG:
-                    view = drawline_cv(res.x, image, (0, height - 1))
-                    cv2.imshow("Refined boundary", view)
+                    box = cv2.boxPoints(rect)
+                    boxint = np.int0(box.round())
+                    cv2.drawContours(rectangle_red, [boxint], 0, (0, 255, 0), 2)
+                    cv2.imshow("Rectangle {}".format(side), rectangle_red)
                     cv2.waitKey(WAITKEY)
-                    cv2.destroyAllWindows()
-            refinedlinedelaylist.append(linedelay)
+
+                linedelaylist.append(linedelay)
+                sizelist.append(rect[1][0])
+
+                refinelinedelay = False
+                if refinelinedelay:
+                    if side == 0:
+                        corner = 3
+                    else:
+                        corner = 2
+                    box = cv2.boxPoints(rect)
+                    b = box[corner][0] - a * box[corner][1]
+                    coef_c = np.array([a, b])
+                    # res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
+                    #                method='L-BFGS-B', bounds=[(0, np.tan(75 * np.pi / 180)), (coef_c[1] - 10, coef_c[1] + 10)],
+                    #                options={'ftol': 1e-6, 'disp': True})
+                    res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 7, side == 0),
+                                   method='Powell', bounds=None,
+                                   options={'xtol': 1e-4, 'disp': DEBUG})
+                    linedelay = led_time * res.x[0] / circle_xdist
+                    print("Refined line delay at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
+                    if DEBUG:
+                        view = drawline_cv(res.x, image, (0, height - 1))
+                        cv2.imshow("Refined boundary", view)
+                        cv2.waitKey(WAITKEY)
+                        cv2.destroyAllWindows()
+                refinedlinedelaylist.append(linedelay)
 
     return linedelaylist, refinedlinedelaylist, sizelist
 
