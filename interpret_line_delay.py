@@ -48,6 +48,12 @@ class ArgumentParser(object):
             default=0,
             help="which method to compute line delay 0 for minAreaRect 1 for convexHull (default: %(default)s)")
         self.__parser.add_argument(
+            '--manual_thresh',
+            type=int,
+            default=None,
+            help="The user provided threshold (0, 255) to threshold an image to a binary image. "
+                 "If not provided, the triangle algorithm will be used.")
+        self.__parser.add_argument(
             '-x',
             '--maxframes',
             type=int,
@@ -596,7 +602,7 @@ def checkMinAreaRect(pointList, crop_w, crop_h, circle_diameter, side, bi):
     return rect
 
 
-def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, method, debug_dir):
+def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, method, manual_thresh=None, debug_dir=None):
     """
     calculate line delay given an image of a LED panel
 
@@ -639,7 +645,10 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, met
         corners[0, i, :] = centers[i, :]
 
     K, D, R_CW, t_CW = calibrateCamera.calibrate_camera(objp, corners, (width, height))
-    undistorted_rolling_leds = calibrateCamera.undistort(K, D, R_CW, image_rolling_leds)
+
+    image_rolling_leds_norm = cv2.normalize(image_rolling_leds, None, 0, 255, norm_type=cv2.NORM_MINMAX)
+
+    undistorted_rolling_leds = calibrateCamera.undistort(K, D, R_CW, image_rolling_leds_norm)
 
     # Visualize circles in the rectified image.
     projected = calibrateCamera.projectPoints(coordinates, R_CW, t_CW, K)
@@ -680,8 +689,15 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, met
     else:
         crop_red = image[:, :, 2]
 
-    _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
+    if manual_thresh:
+        _, binary_red = cv2.threshold(crop_red, manual_thresh, 255, cv2.THRESH_BINARY)
+    else:
+        _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
     # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
+    # And adaptiveThreshold does not work well.
+    # binary_red = cv2.adaptiveThreshold(crop_red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+    #                                    cv2.THRESH_BINARY, 11, 2)
+
     if DEBUG:
         h, w = binary_red.shape
         vis = np.zeros((h, w * 2 + 5), np.uint8)
@@ -876,7 +892,7 @@ def main():
         while found and image_count < args.maxframes:
             start = time.time()
             delays, refineddelays, sizes = compute_line_delay(
-                image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.debug_dir)
+                image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.manual_thresh, args.debug_dir)
             end = time.time()
             if len(delays):
                 image_count += 1
@@ -905,7 +921,7 @@ def main():
             '#image id,box id,line delay(us),refined line delay(us),rect height(px),is_best?,elapsed time(sec)\n')
         start = time.time()
         delays, refineddelays, sizes = compute_line_delay(
-            image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.debug_dir)
+            image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.manual_thresh, args.debug_dir)
         end = time.time()
         if len(delays):
             bestid = np.argmax(sizes)
