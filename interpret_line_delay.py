@@ -5,6 +5,7 @@ compute line delay with an image of a LED panel captured by a rolling shutter ca
 """
 
 import argparse
+import math
 import time
 
 import cv2
@@ -41,6 +42,11 @@ class ArgumentParser(object):
             required=True,
             help=('how many milliseconds each column of the LED array is '
                   'lit for'))
+        self.__parser.add_argument(
+            '--method',
+            type=int,
+            default=0,
+            help="which method to compute line delay 0 for minAreaRect 1 for convexHull (default: %(default)s)")
         self.__parser.add_argument(
             '-x',
             '--maxframes',
@@ -278,6 +284,7 @@ class BoundingBoxWidget(object):
     def show_image(self):
         return self.clone
 
+
 def getContour(pointList):
     """
     :param pointList: each point (row id, col id)
@@ -288,6 +295,37 @@ def getContour(pointList):
         cnt[i, 0] = pt[1]
         cnt[i, 1] = pt[0]
     return cnt
+
+
+def find_last_le(pointlist, dim, val):
+    """
+    find the last row of pointlist with the value at dim <= val
+    :param pointlist: each point (a, b)
+    :param dim: 0 for a, 1 for b
+    :param val:
+    :return: the largest row index with val at dim <= val, or -1 if such a row does not exist.
+    """
+    r = -1
+    for i, p in enumerate(pointlist):
+        if p[dim] <= val:
+            r = i
+    return r
+
+
+def find_first_ge(pointlist, dim, val):
+    """
+    find the first row of pointlist with the value at dim >= val
+    :param pointlist: each point (a, b) or [a, b]
+    :param dim: 0 for a, 1 for b
+    :param val:
+    :return: the largest row index with val at dim >= val, or len(pointlist) if such a row does not exist.
+    """
+    r = len(pointlist)
+    for i, p in enumerate(pointlist):
+        if p[dim] >= val:
+            r = i
+            break
+    return r
 
 
 class TiltedBlock(object):
@@ -316,6 +354,17 @@ class TiltedBlock(object):
             return getContour(self.leftPointList)
         else:
             return getContour(self.rightPointList)
+
+    def getTrimmedContour(self, side, imagewidth, imageheight, pad):
+        """Trim the parts of the contour that adjoins the image boundaries"""
+        if side == 0:
+            last_bad_x_id = find_last_le(self.leftPointList, 1, pad)
+            first_bad_y_id = find_first_ge(self.leftPointList, 0, imageheight - 1 - pad)
+            return getContour(self.leftPointList[last_bad_x_id + 1 : first_bad_y_id])
+        else:
+            last_bad_y_id = find_last_le(self.rightPointList, 0, pad)
+            first_bad_x_id = find_first_ge(self.rightPointList, 1, imagewidth - 1 - pad)
+            return getContour(self.rightPointList[last_bad_y_id + 1 : first_bad_x_id])
 
     def distanceToSegment(self, rowId, newSegment):
         """
