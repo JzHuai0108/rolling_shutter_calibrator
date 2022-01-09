@@ -458,6 +458,20 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
         print('Not valid hull found for contour at side {} of band {}.'.format(side, bi))
         return None, None
 
+    if DEBUG:
+        drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+        color_contours = (0, 255, 0)  # green - color for contours
+        color = (0, 0, 255)  # blue - color for convex hull
+        ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
+        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
+        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
+        for i in range(hullint.shape[0]):
+            point = hullint[i, 0, :]
+            cv2.circle(drawing, point, 2, (0, 0, 255))
+        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
+        cv2.imshow("Convex hull of band {} at side {}".format(bi, side), drawing)
+        cv2.waitKey(WAITKEY)
+
     thetalist = []  # turning angles for (0, -1), (1, 0), ..., (n-1, n-2)
     dxy = hull[0, 0, :] - hull[-1, 0, :]
     thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
@@ -503,7 +517,7 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
         return None, None
 
     # check that the supporting segments are not too close to border
-    padding = circle_distance
+    padding = circle_distance * 0.625
     startpointid = thetavotes[maxid][0] - 1
     if startpointid == -1:
         supportpoints = hull[0:thetavotes[maxid][2], 0, :]
@@ -532,20 +546,6 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
                   "almost vertical minAreaRect of slope {:.2f} deg.".format(
                 side, bi, thetadeg))
         return None, None
-
-    if DEBUG:
-        drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
-        color_contours = (0, 255, 0)  # green - color for contours
-        color = (0, 0, 255)  # blue - color for convex hull
-        ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
-        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
-        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
-        for i in range(hullint.shape[0]):
-            point = hullint[i, 0, :]
-            cv2.circle(drawing, point, 2, (0, 0, 255))
-        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
-        cv2.imshow("Convex hull of band {} at side {}".format(bi, side), drawing)
-        cv2.waitKey(5000)
 
     return theta, thetavotes[maxid][4]
 
