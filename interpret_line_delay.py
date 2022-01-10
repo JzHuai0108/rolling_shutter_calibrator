@@ -796,7 +796,7 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, met
         for side in range(2):
             pointList = block.getContour(side)
             if method == 1:
-                tol = math.pi / 180
+                tol = 1.5 * math.pi / 180
                 thetaCtr, supportlength = findSupportContourSegment(pointList, binary_red,
                                                                     circle_distance, tol, side, bi)
                 if thetaCtr is None:
