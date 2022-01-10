@@ -114,7 +114,7 @@ def computeLedPanelHomography(video, circle_dist=45, num_accumulated_images = 7)
         draw_img = img
         img = findCircles.android_image_to_opencv_image(img)
 
-        circles = findCircles.find_circles_mser(img, draw_result=False)
+        circles = findCircles.find_circles(img, draw_result=False)
         if accumulated_circles:
             num_kept_circles = len(accumulated_circles)
             accumulated_circles.extend(circles)

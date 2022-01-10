@@ -23,7 +23,7 @@ def testRollingShutterSkew():
         img = cv2.imread(image_name)
         img = findCircles.android_image_to_opencv_image(img)
 
-        circles = findCircles.find_circles_mser(img)
+        circles = findCircles.find_circles(img)
         centers = np.zeros((len(circles), 2), dtype=np.float32)
         for index, c in enumerate(circles):
             centers[index, 0] = c.pt[0]

@@ -49,10 +49,31 @@ def suppress(fs, x):
             return True
 
 
-def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
+def draw_circles(img, sfs, winname):
+    circle_img = img.copy()
+    d_red = (65, 55, 150)
+    l_red = (200, 200, 250)
+    for f in sfs:
+        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), d_red, 2, cv2.LINE_AA)
+        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), l_red, 1, cv2.LINE_AA)
+
+    h, w = img.shape[:2]
+    vis = np.zeros((h, w * 2 + 5), np.uint8)
+    vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
+    vis[:h, :w] = img
+    vis[:h, w + 5:w * 2 + 5] = circle_img
+
+    cv2.imshow(winname, circle_img)
+    cv2.waitKey(1000)
+    cv2.destroyAllWindows()
+
+
+def find_circles(img, roi = None, method=0, cull_by_size = True, intensity_thresh = 127, draw_result = True):
     """
-    find circles in the red channel of an image with the MSER.
+    find circles in the red channel of an image with the MSER or SimpleBlobDetector.
+    MSER of default parameters does not work well with binary images.
     :param img: image should have 3 dimens
+    :param method: 0 for MSER 1 for simpleBlobDetector
     :return: a list of detected circles
     See https://stackoverflow.com/questions/9860667/writing-robust-color-and-size-invariant-circle-detection-with-opencv-based-on
     When the detected circle has a imprecise radius, circle center may be accurate if the circle is well distributed.
@@ -65,14 +86,48 @@ def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
     else:
         red_img = img[:, :, 2]
 
+    # red_img = cv2.normalize(red_img, None, 0, 255, norm_type=cv2.NORM_MINMAX) # Normalization does not improve.
     # red_img = cv2.equalizeHist(red_img) # equalize leads to worse circle detections,
     # sometimes more false positives, sometimes more false negatives.
-
-    is_v2 = cv2.__version__.startswith("2.")
-    if is_v2:
-        detector = cv2.MSER()
+    if method == 0:
+        is_v2 = cv2.__version__.startswith("2.")
+        if is_v2:
+            detector = cv2.MSER()
+        else:
+            detector = cv2.MSER_create()
     else:
-        detector = cv2.MSER_create()
+        # See https://www.geeksforgeeks.org/find-circles-and-ellipses-in-an-image-using-opencv-python/
+        # and https://www.learnopencv.com/blob-detection-using-opencv-python-c/.
+        # With preliminary tuning, this method does not work well with LED panel images.
+        _, red_img = cv2.threshold(red_img, intensity_thresh, 255, cv2.THRESH_BINARY_INV)
+        params = cv2.SimpleBlobDetector_Params()
+
+        # Change thresholds
+        params.minThreshold = 30
+        params.maxThreshold = 255
+
+        # Filter by Area.
+        params.filterByArea = True
+        params.minArea = 22
+
+        # Filter by Circularity
+        params.filterByCircularity = True
+        params.minCircularity = 0.1
+
+        # Filter by Convexity
+        params.filterByConvexity = True
+        params.minConvexity = 0.2
+
+        # Filter by Inertia
+        params.filterByInertia = True
+        params.minInertiaRatio = 0.01
+
+        # Create a detector with the parameters
+        ver = (cv2.__version__).split('.')
+        if int(ver[0]) < 3:
+            detector = cv2.SimpleBlobDetector(params)
+        else:
+            detector = cv2.SimpleBlobDetector_create(params)
 
     fs = detector.detect(red_img) # use 3 channel original image causes worse results.
     fs = sorted(fs, key=lambda x: -x.size)
@@ -88,101 +143,27 @@ def find_circles_mser(img, roi = None, cull_by_size = True, draw_result = True):
                 leftRegions.append(x)
         sfs = leftRegions
 
+    if draw_result:
+        blank = np.zeros((1, 1))
+        blobs = cv2.drawKeypoints(red_img, sfs, blank, (0, 0, 255),
+                                  cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+
+        text = "Number of Circular Blobs: " + str(len(sfs))
+        cv2.putText(blobs, text, (50, red_img.shape[0] - 50),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 100, 255), 2)
+
+        # Show blobs
+        cv2.imshow("Circular blobs in ROI", blobs)
+        cv2.waitKey(1000)
+
     if cull_by_size:
         # remove circles too small or too large
-        expectedDiameter = 30
-        fraction = 0.75
-        medianDiameter = min(max(np.median([x.size for x in sfs]), expectedDiameter),
-                             expectedDiameter / fraction)
-
-        sfs = [x for x in sfs if x.size < medianDiameter / fraction and x.size > medianDiameter * fraction]
-
-    # coherentRegions = []
-    # for x in sfs:
-    #     if coherency(x, red_img) < 50:
-    #         coherentRegions.append(x)
-    # sfs = coherentRegions
+        fraction = 0.64
+        medianDiameter = np.median([x.size for x in sfs])
+        print('diameter median {}'.format(medianDiameter))
+        sfs = [x for x in sfs if medianDiameter * fraction < x.size < medianDiameter / fraction]
 
     if draw_result:
-        circle_img = img.copy()
-        d_red = (65, 55, 150)
-        l_red = (200, 200, 250)
-        for f in sfs:
-            cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), d_red, 2, cv2.LINE_AA)
-            cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), l_red, 1, cv2.LINE_AA)
-
-        h, w = img.shape[:2]
-        vis = np.zeros((h, w * 2 + 5), np.uint8)
-        vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
-        vis[:h, :w] = img
-        vis[:h, w + 5:w * 2 + 5] = circle_img
-
-        cv2.imshow("Detected circles", circle_img)
-        cv2.waitKey(1000)
-        cv2.destroyAllWindows()
+        draw_circles(img, sfs, "Detected circles after removal by size")
 
     return sfs
-
-
-def find_circles_SimpleBlobDetector(image):
-    """
-    Find circles in the red channel of an image with the SimpleBlobDetector.
-    :param image:
-    :return:
-    See https://www.geeksforgeeks.org/find-circles-and-ellipses-in-an-image-using-opencv-python/
-    and https://www.learnopencv.com/blob-detection-using-opencv-python-c/.
-    With preliminary tuning, this method does not work well with LED panel images.
-    """
-    # Setup SimpleBlobDetector parameters.
-    params = cv2.SimpleBlobDetector_Params()
-
-    # Change thresholds
-    params.minThreshold = 30
-    params.maxThreshold = 255
-
-    # Filter by Area.
-    params.filterByArea = True
-    params.minArea = 40
-
-    # Filter by Circularity
-    params.filterByCircularity = True
-    params.minCircularity = 0.1
-
-    # Filter by Convexity
-    params.filterByConvexity = True
-    params.minConvexity = 0.2
-
-    # Filter by Inertia
-    params.filterByInertia = True
-    params.minInertiaRatio = 0.01
-
-    # Create a detector with the parameters
-    ver = (cv2.__version__).split('.')
-    if int(ver[0]) < 3:
-        detector = cv2.SimpleBlobDetector(params)
-    else:
-        detector = cv2.SimpleBlobDetector_create(params)
-
-    # Detect blobs
-    if image.shape[2] > 1:
-        red_img = image[:, :, 2]
-    else:
-        red_img = image[:, :, 0]
-    keypoints = detector.detect(red_img)
-
-    # Draw blobs on our image as red circles
-    blank = np.zeros((1, 1))
-    blobs = cv2.drawKeypoints(image, keypoints, blank, (0, 0, 255),
-                              cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
-
-    number_of_blobs = len(keypoints)
-    text = "Number of Circular Blobs: " + str(len(keypoints))
-    cv2.putText(blobs, text, (20, 550),
-                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 100, 255), 2)
-
-    # Show blobs
-    cv2.imshow("Filtering Circular Blobs Only", blobs)
-    cv2.waitKey(0)
-    cv2.destroyAllWindows()
-    return keypoints
-

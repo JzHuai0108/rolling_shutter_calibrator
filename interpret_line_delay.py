@@ -48,6 +48,11 @@ class ArgumentParser(object):
             default=0,
             help="which method to compute line delay 0 for minAreaRect 1 for convexHull (default: %(default)s)")
         self.__parser.add_argument(
+            '--blob_detector',
+            type=int,
+            default=0,
+            help="which blob detector to detect blobs 0 for mser 1 for simpleBlobDetector (default: %(default)s)")
+        self.__parser.add_argument(
             '--manual_thresh',
             type=int,
             default=None,
@@ -464,30 +469,12 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
         print('Not valid hull found for contour at side {} of band {}.'.format(side, bi))
         return None, None
 
-    if DEBUG:
-        drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
-        color_contours = (0, 255, 0)  # green - color for contours
-        color = (0, 0, 255)  # blue - color for convex hull
-        ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
-        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
-        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
-        for i in range(hullint.shape[0]):
-            point = hullint[i, 0, :]
-            cv2.circle(drawing, point, 2, (0, 0, 255))
-        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
-        cv2.imshow("Convex hull of band {} at side {}".format(bi, side), drawing)
-        cv2.waitKey(WAITKEY)
-
     thetalist = []  # turning angles for (0, -1), (1, 0), ..., (n-1, n-2)
     dxy = hull[0, 0, :] - hull[-1, 0, :]
     thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
     for i in range(1, hull.shape[0]):
         dxy = hull[i, 0, :] - hull[i-1, 0, :]
         thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
-
-    if DEBUG:
-        for i, val in enumerate(thetalist):
-            print('{}: theta {:.2f} len {:.2f}'.format(i, val[0] * 180 / math.pi, val[1]))
 
     # [last theta's index, last theta, accum number of thetas, accum theta, accum length]
     thetavotes = [[0, thetalist[0][0], 1, thetalist[0][0], thetalist[0][1]]]
@@ -510,17 +497,33 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
             maxid = i
 
         checksum += val[2]
-        if DEBUG:
-            print('{}: ref index {} ref theta {:.2f} num {:d} accum theta {:.2f} accum len {:.2f}'.format(
-                  i, val[0], val[1] * 180 / math.pi, val[2], val[3] * 180 / math.pi, val[4]))
+        # if DEBUG:
+        #     print('{}: ref index {} ref theta {:.2f} num {:d} accum theta {:.2f} accum len {:.2f}'.format(
+        #           i, val[0], val[1] * 180 / math.pi, val[2], val[3] * 180 / math.pi, val[4]))
     assert checksum == len(thetalist)
 
     if maxid == len(thetavotes):
         print('No valid theta found have more than 1 votes!')
         return None, None
-    if maxlen < 2 * circle_distance:
+
+    crop_h, crop_w = binary_red.shape
+    if maxlen < 0.5 * crop_h:
         print('Support segment length {} < {}'.format(maxlen, 2 * circle_distance))
         return None, None
+
+    if DEBUG:
+        drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+        color_contours = (0, 255, 0)  # green - color for contours
+        color = (0, 0, 255)  # blue - color for convex hull
+        ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
+        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
+        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
+        for i in range(hullint.shape[0]):
+            point = hullint[i, 0, :]
+            cv2.circle(drawing, point, 2, (0, 0, 255))
+        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
+        cv2.imshow("Convex hull of band {} at side {}".format(bi, side), drawing)
+        cv2.waitKey(WAITKEY)
 
     # check that the supporting segments are not too close to border
     padding = circle_distance * 0.625
@@ -531,7 +534,6 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
     else:
         supportpoints = hull[startpointid:(thetavotes[maxid][0] + thetavotes[maxid][2]), 0, :]
 
-    crop_h, crop_w = binary_red.shape
     supportcenter = np.mean(supportpoints, 0)
     if supportcenter[0] < padding or supportcenter[1] < padding or \
             supportcenter[0] > crop_w - padding or supportcenter[1] > crop_h - padding:
@@ -602,7 +604,31 @@ def checkMinAreaRect(pointList, crop_w, crop_h, circle_diameter, side, bi):
     return rect
 
 
-def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, method, manual_thresh=None, debug_dir=None):
+def nonmaximasuppression(circles):
+    numPoints = len(circles)
+    # 2.identify coordinates of circles
+    centers = np.zeros((numPoints, 2), dtype=np.float32)
+    for index, c in enumerate(circles):
+        centers[index, 0] = c.pt[0]
+        centers[index, 1] = c.pt[1]
+
+    # compute distance to 4 nearest neighbors, if the distance is less than median, then discard the circle
+    neighbor_list, distance_list = kNearestNeighbor.nearestNeighbors(centers, 4, 0.7)
+    assert len(distance_list) == numPoints
+    alldistances = []
+    for distances in distance_list:
+        alldistances.extend(distances)
+    expected_circle_dist = np.median(alldistances)
+    print("Non maxima suppression: Median circle center distance in pixels {:.2f}".format(expected_circle_dist))
+    keep_circles = []
+    for i, distances in enumerate(distance_list):
+        if np.median(distances) >= expected_circle_dist * 0.8:
+            keep_circles.append(circles[i])
+    return keep_circles
+
+
+def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, method,
+                       blob_detector, manual_thresh=None, debug_dir=None):
     """
     calculate line delay given an image of a LED panel
 
@@ -628,7 +654,12 @@ def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, met
         "The image with all LEDs on and the image of rolling columns of LEDs should have the same shape"
 
     # 1.detect circles on the LED panel
-    circles = findCircles.find_circles_mser(image_all_leds_on, roi, draw_result=DEBUG)
+    intensity_thresh = 127
+    circles = findCircles.find_circles(image_all_leds_on, roi, blob_detector,
+                                       intensity_thresh=intensity_thresh, draw_result=DEBUG)
+    circles = nonmaximasuppression(circles)
+    if DEBUG:
+        findCircles.draw_circles(image_all_leds_on, circles, "Detected circles after non maxima suppression")
     numPoints = len(circles)
     # 2.identify coordinates of circles
     centers = np.zeros((numPoints, 2), dtype=np.float32)
@@ -892,7 +923,8 @@ def main():
         while found and image_count < args.maxframes:
             start = time.time()
             delays, refineddelays, sizes = compute_line_delay(
-                image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.manual_thresh, args.debug_dir)
+                image_all_led, image_rolling_led, args.led_time, args.roi, args.method,
+                args.blob_detector, args.manual_thresh, args.debug_dir)
             end = time.time()
             if len(delays):
                 image_count += 1
@@ -902,7 +934,7 @@ def main():
                         video_manager.current_id - 1, i, l * 1000, refineddelays[i] * 1000,
                         sizes[i], i == bestid, end - start))
 
-                print("Image {}, best line delay by minAreaRect {:.3f} us, after refinement {:.3f} us, "
+                print("Image {}, best line delay {:.3f} us, after refinement {:.3f} us, "
                       "refined readout time {:.2f} ms.".format(video_manager.current_id - 1,
                                                                delays[bestid] * 1000,
                                                                refineddelays[bestid] * 1000,
@@ -921,7 +953,8 @@ def main():
             '#image id,box id,line delay(us),refined line delay(us),rect height(px),is_best?,elapsed time(sec)\n')
         start = time.time()
         delays, refineddelays, sizes = compute_line_delay(
-            image_all_led, image_rolling_led, args.led_time, args.roi, args.method, args.manual_thresh, args.debug_dir)
+            image_all_led, image_rolling_led, args.led_time, args.roi, args.method,
+            args.blob_detector, args.manual_thresh, args.debug_dir)
         end = time.time()
         if len(delays):
             bestid = np.argmax(sizes)
