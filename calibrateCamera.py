@@ -80,10 +80,6 @@ def undistort(K, D, R_CW, image):
     for i in range(1, (w * 2 + 5) // dh - 1):
         vis[:, dh * i - 1:dh * i + 1, 0] = 255
 
-    # cv2.imshow("Undistorted image (right)", vis)
-    # cv2.waitKey()
-    # cv2.destroyAllWindows()
-
     return undistorted_img
 
 

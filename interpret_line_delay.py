@@ -148,7 +148,11 @@ def drawCoordinates(circles, coordinates, img):
         vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
         vis[:h, :w] = img
         vis[:h, w + 5:w * 2 + 5] = circle_img
-        cv2.imshow("Circle center coordinates", circle_img)
+        winname = "Circle center coordinates"
+        filename = "{}.jpg".format(winname)
+        cv2.imwrite(filename, circle_img)
+
+        cv2.imshow(winname, circle_img)
         cv2.waitKey(WAITKEY)
 
 
@@ -524,7 +528,8 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
         cv2.circle(drawing, point, 2, (0, 0, 255))
     cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
     if DEBUG:
-        cv2.imshow("Convex hull of band {} at side {}".format(bi, side), drawing)
+        winname = "Convex hull of band {} at side {}".format(bi, side)
+        cv2.imshow(winname, drawing)
         cv2.waitKey(WAITKEY)
 
     # check that the supporting segments are not too close to border
@@ -680,7 +685,9 @@ class LineDelayEstimator(object):
                                            intensity_thresh=intensity_thresh, draw_result=DEBUG)
         circles = nonmaximasuppression(circles)
         if DEBUG:
-            findCircles.draw_circles(image_all_leds_on, circles, "Detected circles after non maxima suppression")
+            filename = os.path.join(self.debug_dir, 'image_all_leds_on_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, image_all_leds_on)
+            findCircles.draw_circles(image_all_leds_on, circles, "Detected circles after non maximum suppression")
         cv2.destroyAllWindows()
 
         numPoints = len(circles)
@@ -712,9 +719,10 @@ class LineDelayEstimator(object):
         extremes = np.array([lefttop, rightbottom])
         projected = calibrateCamera.projectPoints(extremes, self.R_CW, self.t_CW, self.K)
         drawing = drawPoints(projected, drawing)
-        filename = os.path.join(self.debug_dir, '{}_undistorted.jpg'.format(imageid))
-        cv2.imwrite(filename, drawing)
-        cv2.destroyAllWindows()
+        if DEBUG:
+            filename = os.path.join(self.debug_dir, 'undisrorted_image_all_leds_on_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, drawing)
+            cv2.destroyAllWindows()
 
         roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
         print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
@@ -776,11 +784,25 @@ class LineDelayEstimator(object):
         #                                    cv2.THRESH_BINARY, 11, 2)
 
         if DEBUG:
+            filename = os.path.join(self.debug_dir, 'image_rolling_leds_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, image_rolling_leds)
+
+            filename = os.path.join(self.debug_dir, 'undistorted_image_rolling_leds_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, undistorted_rolling_leds)
+
             h, w = binary_red.shape
             vis = np.zeros((h, w * 2 + 5), np.uint8)
             vis[:h, :w] = crop_red
             vis[:h, w + 5:w * 2 + 5] = binary_red
-            cv2.imshow("Red channel and its binary of image {}".format(imageid), vis)
+            winname = "Red channel and its binary of image {}".format(imageid)
+
+            filename = os.path.join(self.debug_dir, 'Red channel of image {}.jpg'.format(imageid))
+            cv2.imwrite(filename, crop_red)
+
+            filename = os.path.join(self.debug_dir, 'Binary red channel of image {}.jpg'.format(imageid))
+            cv2.imwrite(filename, binary_red)
+
+            cv2.imshow(winname, vis)
             cv2.waitKey(WAITKEY)
 
         rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
@@ -828,6 +850,8 @@ class LineDelayEstimator(object):
                     cv2.waitKey(10)
         print("Found {} bright bands in the rolling LED image.".format(len(blocklists)))
         if DEBUG:
+            filename = os.path.join(self.debug_dir, 'Frontier_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, rectangle_red)
             cv2.waitKey(WAITKEY)
         cv2.destroyAllWindows()
 
@@ -870,7 +894,8 @@ class LineDelayEstimator(object):
                     cv2.imwrite(filename, rectangle_red)
 
                     if DEBUG:
-                        cv2.imshow("Rectangle side {} band {} image {}".format(side, bi, imageid), rectangle_red)
+                        cv2.imshow("Rectangle side {} band {} image {} line delay {:.2f} us.".format(
+                            side, bi, imageid, linedelay * 1000), rectangle_red)
                         cv2.waitKey(WAITKEY)
 
                     linedelaylist.append(linedelay)
@@ -971,7 +996,7 @@ def main():
         stream.write('#video: {}, image width {}, height {}\n'.format(args.video, width, height))
         stream.write('#id of the image with all LEDs on {}\n'.format(frame_all_led_on_id))
         stream.write("#minAreaRect 0 or convexHull 1? {} detector MSER 0 or "
-                     "SimpleBlobDetector? {}".format(args.method, args.blob_detector))
+                     "SimpleBlobDetector? {}\n".format(args.method, args.blob_detector))
         stream.write('#image id,band,side,line delay(us),refined line delay(us),height(px),elapsed time(sec)\n')
         video_manager = VideoManager.VideoManager(args.video)
 
@@ -1007,7 +1032,7 @@ def main():
         stream.write('#image with all LEDs on: {}, image width {}, height {}\n'.format(args.frame_pair[0], width, height))
         stream.write('#image with rolling LEDs: {}\n'.format(args.frame_pair[1]))
         stream.write("#minAreaRect 0 or convexHull 1? {} detector MSER 0 or "
-                     "SimpleBlobDetector? {}".format(args.method, args.blob_detector))
+                     "SimpleBlobDetector? {}\n".format(args.method, args.blob_detector))
         stream.write('#image id,band,side,line delay(us),refined line delay(us),height(px),elapsed time(sec)\n')
         start = time.time()
         delays, refineddelays, metadata = estimator.compute_line_delay(

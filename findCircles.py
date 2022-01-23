@@ -63,6 +63,9 @@ def draw_circles(img, sfs, winname):
     vis[:h, :w] = img
     vis[:h, w + 5:w * 2 + 5] = circle_img
 
+    filename = '{}.jpg'.format(winname)
+    cv2.imwrite(filename, circle_img)
+
     cv2.imshow(winname, circle_img)
     cv2.waitKey(1000)
 
@@ -152,7 +155,11 @@ def find_circles(img, roi = None, method=0, cull_by_size = True, intensity_thres
                     cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 100, 255), 2)
 
         # Show blobs
-        cv2.imshow("Circular blobs in ROI", blobs)
+        winname = "Circular blobs in ROI"
+        filename = '{}.jpg'.format(winname)
+        cv2.imwrite(filename, blobs)
+
+        cv2.imshow(winname, blobs)
         cv2.waitKey(1000)
 
     if cull_by_size:
