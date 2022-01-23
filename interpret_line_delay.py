@@ -631,231 +631,276 @@ def nonmaximasuppression(circles):
     return keep_circles
 
 
-def compute_line_delay(image_all_leds_on, image_rolling_leds, led_time, roi, method,
-                       blob_detector, manual_thresh=None, debug_dir=None):
-    """
-    calculate line delay given an image of a LED panel
+class LineDelayEstimator(object):
+    def __init__(self, led_time, roi, method, blob_detector, manual_thresh=None, debug_dir=''):
+        """
+        :param led_time: the duration a LED light is bright in milliseconds.
+        :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on.
+        :param method 0 minAreaRect fitting, 1 convexHull fitting
+        :param blob_detector 0 mser 1 simpleBlobDetector
+        :param debug_dir: directory to save the debug info
+        """
 
-    algorithm:
-    1. detect circles of the LED panel on image_all_leds_on, and assign coordinates
-    2. estimate the camera intrinsics and extrinsics with these cicle centers,
-    3. rectifiy image_rolling_leds.
-    4. find the tilted side of the LED light clusters, and fit a line to it, denote the line by L.
-    5. the line delay can be computed by d = t_led * tan(theta) / (circle distance along x)
-     where theta is the angle between the line and the y axis.
+        self.led_time = led_time
+        self.roi = roi
+        self.method = method
+        self.blob_detector = blob_detector
+        self.manual_thresh = manual_thresh
+        self.debug_dir = debug_dir
+        self.height = 0
+        self.width = 0
+        self.K = None
+        self.D = None
+        self.R_CW = None
+        self.t_CW = None
+        self.roi_rectified_int = None
+        self.circle_xdist = 0
+        self.circle_distance = 0
+        self.circle_diameter = 0
 
-    :param image_all_leds_on: image where all LEDs are on, h x w x 3, used for rectifying the image.
-    :param image_rolling_leds: image where the LED columns are rolling on, h x w x 3, used for fitting the slanted line.
-    :param led_time: the duration a LED light is bright in milliseconds.
-    :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on.
-    :param method 0 minAreaRect fitting, 1 convexHull fitting
-    :param debug_dir: directory to save the debug info
-    :return: line_delay: in the same unit as led_time.
-    """
-    height = image_all_leds_on.shape[0]
-    width = image_all_leds_on.shape[1]
-    assert image_all_leds_on.shape == image_rolling_leds.shape, \
-        "The image with all LEDs on and the image of rolling columns of LEDs should have the same shape"
 
-    # 1.detect circles on the LED panel
-    intensity_thresh = 127
-    circles = findCircles.find_circles(image_all_leds_on, roi, blob_detector,
-                                       intensity_thresh=intensity_thresh, draw_result=DEBUG)
-    circles = nonmaximasuppression(circles)
-    if DEBUG:
-        findCircles.draw_circles(image_all_leds_on, circles, "Detected circles after non maxima suppression")
-    numPoints = len(circles)
-    # 2.identify coordinates of circles
-    centers = np.zeros((numPoints, 2), dtype=np.float32)
-    for index, c in enumerate(circles):
-        centers[index, 0] = c.pt[0]
-        centers[index, 1] = c.pt[1]
-    coordinates, circle_xdist = kNearestNeighbor.assignCoordinatesToPoints(centers, -1)
-    drawCoordinates(circles, coordinates, image_all_leds_on)
+    def estimate_projection_params(self, image_all_leds_on, imageid):
+        """
+        estimate the projection parameters for an image of a LED panel
 
-    objp = np.zeros((1, numPoints, 3), np.float32)
-    corners = np.zeros((1, numPoints, 2), np.float32)
-    for i in range(numPoints):
-        objp[0, i, :2] = coordinates[i, :]
-        corners[0, i, :] = centers[i, :]
+        algorithm:
+        1. detect circles of the LED panel on image_all_leds_on, and assign coordinates
+        2. estimate the camera intrinsics and extrinsics with these cicle centers,
 
-    K, D, R_CW, t_CW = calibrateCamera.calibrate_camera(objp, corners, (width, height))
+        :param image_all_leds_on: image where all LEDs are on, h x w x 3, used for rectifying the image.
+        :param imageid for image_all_leds_on
+        :return: projection parameters
+        """
+        self.height = image_all_leds_on.shape[0]
+        self.width = image_all_leds_on.shape[1]
 
-    image_rolling_leds_norm = cv2.normalize(image_rolling_leds, None, 0, 255, norm_type=cv2.NORM_MINMAX)
+        # 1.detect circles on the LED panel
+        intensity_thresh = 127
+        circles = findCircles.find_circles(image_all_leds_on, self.roi, self.blob_detector,
+                                           intensity_thresh=intensity_thresh, draw_result=DEBUG)
+        circles = nonmaximasuppression(circles)
+        if DEBUG:
+            findCircles.draw_circles(image_all_leds_on, circles, "Detected circles after non maxima suppression")
+        cv2.destroyAllWindows()
 
-    undistorted_rolling_leds = calibrateCamera.undistort(K, D, R_CW, image_rolling_leds_norm)
+        numPoints = len(circles)
+        # 2.identify coordinates of circles
+        centers = np.zeros((numPoints, 2), dtype=np.float32)
+        for index, c in enumerate(circles):
+            centers[index, 0] = c.pt[0]
+            centers[index, 1] = c.pt[1]
+        coordinates, self.circle_xdist = kNearestNeighbor.assignCoordinatesToPoints(centers, -1)
+        drawCoordinates(circles, coordinates, image_all_leds_on)
 
-    # Visualize circles in the rectified image.
-    projected = calibrateCamera.projectPoints(coordinates, R_CW, t_CW, K)
-    drawPoints(projected, undistorted_rolling_leds)
+        objp = np.zeros((1, numPoints, 3), np.float32)
+        corners = np.zeros((1, numPoints, 2), np.float32)
+        for i in range(numPoints):
+            objp[0, i, :2] = coordinates[i, :]
+            corners[0, i, :] = centers[i, :]
 
-    roi_world_coords = kNearestNeighbor.boundingRect(coordinates)
-    pad = 0.4  # The pad is set a bit larger than the radius of a circle considering that the circle distance is 1.
-    lefttop = [roi_world_coords[1] - pad, roi_world_coords[0] - pad]
-    rightbottom = [roi_world_coords[3] + pad, roi_world_coords[2] + pad]
-    extremes = np.array([lefttop, rightbottom])
-    projected = calibrateCamera.projectPoints(extremes, R_CW, t_CW, K)
-    drawPoints(projected, undistorted_rolling_leds)
-    cv2.destroyAllWindows()
+        self.K, self.D, self.R_CW, self.t_CW = calibrateCamera.calibrate_camera(objp, corners, (self.width, self.height))
 
-    roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
-    print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
+        # Visualize circles in the rectified image.
+        undistorted_leds = calibrateCamera.undistort(self.K, self.D, self.R_CW, image_all_leds_on)
+        projected = calibrateCamera.projectPoints(coordinates, self.R_CW, self.t_CW, self.K)
+        drawing = drawPoints(projected, undistorted_leds)
 
-    # get circle distance in pixels in the rectified image
-    circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
-    circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_world_coords[3] - roi_world_coords[1])
-    circle_distance = (circle_dist_x + circle_dist_y) * 0.5
-    circle_diameter = circle_distance * 5 / 8  # on the LED panel v4, circle distance is 8 mm, circle diamater is 5 mm.
-    print("Circle distance in the rectified image along x {:.3f} along y {:.3f} mean {:.3f}".
-          format(circle_dist_x, circle_dist_y, circle_distance))
+        roi_world_coords = kNearestNeighbor.boundingRect(coordinates)
+        pad = 0.4  # The pad is set a bit larger than the radius of a circle considering that the circle distance is 1.
+        lefttop = [roi_world_coords[1] - pad, roi_world_coords[0] - pad]
+        rightbottom = [roi_world_coords[3] + pad, roi_world_coords[2] + pad]
+        extremes = np.array([lefttop, rightbottom])
+        projected = calibrateCamera.projectPoints(extremes, self.R_CW, self.t_CW, self.K)
+        drawing = drawPoints(projected, drawing)
+        filename = os.path.join(self.debug_dir, '{}_undistorted.jpg'.format(imageid))
+        cv2.imwrite(filename, drawing)
+        cv2.destroyAllWindows()
 
-    # Crop the image with roi_rectified_px, and work on the cropped image from now on,
-    # because cropping does not affect the line delay estimate.
-    image = undistorted_rolling_leds[int(roi_rectified_px[0]):int(roi_rectified_px[2]),
-            int(roi_rectified_px[1]):int(roi_rectified_px[3])]
+        roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
+        print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
 
-    # image = image_rolling_leds[roi[0]:roi[2], roi[1]:roi[3]]
+        # get circle distance in pixels in the rectified image
+        circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
+        circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_world_coords[3] - roi_world_coords[1])
+        self.roi_rectified_int = [int(roi_rectified_px[0]), int(roi_rectified_px[1]), int(roi_rectified_px[2]), int(roi_rectified_px[3])]
+        self.circle_distance = (circle_dist_x + circle_dist_y) * 0.5
+        self.circle_diameter = self.circle_distance * 5 / 8  # on the LED panel v4, circle distance is 8 mm, circle diamater is 5 mm.
+        print("Circle distance in the rectified image along x {:.3f} along y {:.3f} mean {:.3f}".
+              format(circle_dist_x, circle_dist_y, self.circle_distance))
 
-    # Select the red channel, and threshold to get the bright circles.
-    if len(image.shape) < 3:
-        crop_red = image
-    elif image.shape[2] == 1:
-        crop_red = image[:, :, 0]
-    else:
-        crop_red = image[:, :, 2]
+    def compute_line_delay(self, image_rolling_leds, imageid):
+        """
+        calculate line delay given an image of a LED panel
 
-    if manual_thresh:
-        _, binary_red = cv2.threshold(crop_red, manual_thresh, 255, cv2.THRESH_BINARY)
-    else:
-        _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
-    # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
-    # And adaptiveThreshold does not work well.
-    # binary_red = cv2.adaptiveThreshold(crop_red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-    #                                    cv2.THRESH_BINARY, 11, 2)
+        algorithm:
+        3. rectifiy image_rolling_leds.
+        4. find the tilted side of the LED light clusters, and fit a line to it, denote the line by L.
+        5. the line delay can be computed by d = t_led * tan(theta) / (circle distance along x)
+         where theta is the angle between the line and the y axis.
 
-    if DEBUG:
-        h, w = binary_red.shape
-        vis = np.zeros((h, w * 2 + 5), np.uint8)
-        vis[:h, :w] = crop_red
-        vis[:h, w + 5:w * 2 + 5] = binary_red
-        cv2.imshow("Red channel and its binary", vis)
-        cv2.waitKey(WAITKEY)
+        :param image_rolling_leds: image where the LED columns are rolling on, h x w x 3, used for fitting the slanted line.
+        :param imageid for image_rolling_leds
+        :return: line_delay: in the same unit as led_time.
+        """
+        assert self.height == image_rolling_leds.shape[0] and self.width == image_rolling_leds.shape[1], \
+            "The image with all LEDs on and the image of rolling columns of LEDs should have the same shape"
 
-    rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+        # TODO(jhuai): Normalization does not seem very helpful.
+        image_rolling_leds_norm = cv2.normalize(image_rolling_leds, None, 0, 255, norm_type=cv2.NORM_MINMAX)
 
-    crop_h = binary_red.shape[0]
-    blocklists = []
-    # for each row of the rectified ROI
-    for r in range(crop_h):
-        # find the bright segments assuming that the segments are separated by at least two circle distances,
-        segmentlist = findSegmentsInRow(binary_red, r, 2 * circle_distance, 3)
-        if segmentlist:
-            # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks.
-            # Here we use a simplistic approach to solve the Hungarian problem,
-            # assuming that two segments will not be assigned to the same block.
-            segmentToBlock = []
-            for seg in segmentlist:
-                distanceToBlock = []
-                for block in blocklists:
-                    distanceToBlock.append(block.distanceToSegment(r, seg))
-                minblock = -1
-                mindistance = 1e9
-                for di, dist in enumerate(distanceToBlock):
-                    if dist < mindistance:
-                        minblock = di
-                        mindistance = dist
+        undistorted_rolling_leds = calibrateCamera.undistort(self.K, self.D, self.R_CW, image_rolling_leds_norm)
 
-                if mindistance < circle_distance * 1.5:
-                    segmentToBlock.append(minblock)
-                else:
-                    segmentToBlock.append(-1)
+        # Crop the image with roi_rectified_px, and work on the cropped image from now on,
+        # because cropping does not affect the line delay estimate.
+        image = undistorted_rolling_leds[self.roi_rectified_int[0]:self.roi_rectified_int[2],
+                                         self.roi_rectified_int[1]:self.roi_rectified_int[3]]
 
-            for si, bi in enumerate(segmentToBlock):
-                if bi >= 0:
-                    # print('Update frontier with segment {} for block {} at row {}'.format(segmentlist[si], bi, r))
-                    blocklists[bi].updateFrontier(r, segmentlist[si])
-                else:
-                    # print('New block with segment {} at row {}'.format(segmentlist[si], r))
-                    blocklists.append(TiltedBlock(r, segmentlist[si]))
-                    segmentToBlock[si] = len(blocklists) - 1
+        # image = image_rolling_leds[roi[0]:roi[2], roi[1]:roi[3]]
 
-            if DEBUG:
+        # Select the red channel, and threshold to get the bright circles.
+        if len(image.shape) < 3:
+            crop_red = image
+        elif image.shape[2] == 1:
+            crop_red = image[:, :, 0]
+        else:
+            crop_red = image[:, :, 2]
+
+        if self.manual_thresh:
+            _, binary_red = cv2.threshold(crop_red, self.manual_thresh, 255, cv2.THRESH_BINARY)
+        else:
+            _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
+
+        # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
+        # And adaptiveThreshold does not work well.
+        # binary_red = cv2.adaptiveThreshold(crop_red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        #                                    cv2.THRESH_BINARY, 11, 2)
+
+        if DEBUG:
+            h, w = binary_red.shape
+            vis = np.zeros((h, w * 2 + 5), np.uint8)
+            vis[:h, :w] = crop_red
+            vis[:h, w + 5:w * 2 + 5] = binary_red
+            cv2.imshow("Red channel and its binary of image {}".format(imageid), vis)
+            cv2.waitKey(WAITKEY)
+
+        rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+        crop_h = binary_red.shape[0]
+        blocklists = []
+        # for each row of the rectified ROI
+        for r in range(crop_h):
+            # find the bright segments assuming that the segments are separated by at least two circle distances,
+            segmentlist = findSegmentsInRow(binary_red, r, 2 * self.circle_distance, 3)
+            if segmentlist:
+                # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks.
+                # Here we use a simplistic approach to solve the Hungarian problem,
+                # assuming that two segments will not be assigned to the same block.
+                segmentToBlock = []
+                for seg in segmentlist:
+                    distanceToBlock = []
+                    for block in blocklists:
+                        distanceToBlock.append(block.distanceToSegment(r, seg))
+                    minblock = -1
+                    mindistance = 1e9
+                    for di, dist in enumerate(distanceToBlock):
+                        if dist < mindistance:
+                            minblock = di
+                            mindistance = dist
+
+                    if mindistance < self.circle_distance * 1.5:
+                        segmentToBlock.append(minblock)
+                    else:
+                        segmentToBlock.append(-1)
+
                 for si, bi in enumerate(segmentToBlock):
-                    color = blocklists[bi].color
-                    cv2.rectangle(rectangle_red, (segmentlist[si][0], r), (segmentlist[si][1], r), color)
-                cv2.imshow("Frontier", rectangle_red)
-                cv2.waitKey(10)
-    print("Found {} bright bands in the rolling LED image.".format(len(blocklists)))
-    if DEBUG:
-        cv2.waitKey(WAITKEY)
-    # Initialize the boundary search line for both left and right contour.
-    rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
-    cv2.destroyAllWindows()
+                    if bi >= 0:
+                        # print('Update frontier with segment {} for block {} at row {}'.format(segmentlist[si], bi, r))
+                        blocklists[bi].updateFrontier(r, segmentlist[si])
+                    else:
+                        # print('New block with segment {} at row {}'.format(segmentlist[si], r))
+                        blocklists.append(TiltedBlock(r, segmentlist[si]))
+                        segmentToBlock[si] = len(blocklists) - 1
 
-    linedelaylist = []
-    refinedlinedelaylist = []
-    sizelist = []
-    crop_h, crop_w = binary_red.shape
-    for bi, block in enumerate(blocklists):
-        for side in range(2):
-            pointList = block.getContour(side)
-            if method == 1:
-                tol = 1.5 * math.pi / 180
-                thetaCtr, supportlength = findSupportContourSegment(pointList, binary_red,
-                                                                    circle_distance, tol, side, bi)
-                if thetaCtr is None:
-                    continue
-                linedelay = led_time * np.tan(np.pi * 0.5 - thetaCtr) / circle_xdist
-                linedelaylist.append(linedelay)
-                sizelist.append(supportlength)
-                refinedlinedelaylist.append(linedelay)
-            elif method == 0:
-                rect = checkMinAreaRect(pointList, crop_w, crop_h, circle_diameter, side, bi)
-                if rect is None:
-                   continue
-                # For python2, rect[2] is the angle in degrees between x axis and the bottom right side of the rectangle.
-                # Because y is from top to bottom, rect[2] is in [-90, 0) degrees.
-                # Also see illustrations in https://theailearner.com/tag/cv2-minarearect/
-                # For python3, rect[2] is the angle between x axis and the bottom left side of the rectangle, in [0, 90].
-                alpha = (90 - rect[2]) * np.pi / 180
-                a = np.tan(alpha)
-                linedelay = led_time * a / circle_xdist
-                print("Line delay from minAreaRect at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
                 if DEBUG:
+                    for si, bi in enumerate(segmentToBlock):
+                        color = blocklists[bi].color
+                        cv2.rectangle(rectangle_red, (segmentlist[si][0], r), (segmentlist[si][1], r), color)
+                    cv2.imshow("Frontier", rectangle_red)
+                    cv2.waitKey(10)
+        print("Found {} bright bands in the rolling LED image.".format(len(blocklists)))
+        if DEBUG:
+            cv2.waitKey(WAITKEY)
+        cv2.destroyAllWindows()
+
+        linedelaylist = []
+        refinedlinedelaylist = []
+        metadatalist = []  # each entry (band id, side id, size param)
+        crop_h, crop_w = binary_red.shape
+        for bi, block in enumerate(blocklists):
+            for side in range(2):
+                pointList = block.getContour(side)
+                if self.method == 1:
+                    tol = 1.0 * math.pi / 180
+                    thetaCtr, supportlength = findSupportContourSegment(pointList, binary_red,
+                                                                        self.circle_distance, tol, side, bi,
+                                                                        imageid, self.debug_dir)
+                    if thetaCtr is None:
+                        continue
+                    linedelay = self.led_time * np.tan(np.pi * 0.5 - thetaCtr) / self.circle_xdist
+                    linedelaylist.append(linedelay)
+                    metadatalist.append([bi, side, supportlength])
+                    refinedlinedelaylist.append(linedelay)
+                elif self.method == 0:
+                    rect = checkMinAreaRect(pointList, crop_w, crop_h, self.circle_diameter, side, bi)
+                    if rect is None:
+                       continue
+                    # For python2, rect[2] is the angle in degrees between x axis and the bottom right side of the rectangle.
+                    # Because y is from top to bottom, rect[2] is in [-90, 0) degrees.
+                    # Also see illustrations in https://theailearner.com/tag/cv2-minarearect/
+                    # For python3, rect[2] is the angle between x axis and the bottom left side of the rectangle, in [0, 90].
+                    alpha = (90 - rect[2]) * np.pi / 180
+                    a = np.tan(alpha)
+                    linedelay = self.led_time * a / self.circle_xdist
+                    print("Line delay from minAreaRect at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
+
                     box = cv2.boxPoints(rect)
                     boxint = np.int0(box.round())
+                    rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
                     cv2.drawContours(rectangle_red, [boxint], 0, (0, 255, 0), 2)
-                    cv2.imshow("Rectangle {}".format(side), rectangle_red)
-                    cv2.waitKey(WAITKEY)
+                    filename = os.path.join(self.debug_dir, '{}_{}_{}_rect.jpg'.format(imageid, bi, side))
+                    cv2.imwrite(filename, rectangle_red)
 
-                linedelaylist.append(linedelay)
-                sizelist.append(rect[1][0])
-
-                refinelinedelay = False
-                if refinelinedelay:
-                    if side == 0:
-                        corner = 3
-                    else:
-                        corner = 2
-                    box = cv2.boxPoints(rect)
-                    b = box[corner][0] - a * box[corner][1]
-                    coef_c = np.array([a, b])
-                    # res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
-                    #                method='L-BFGS-B', bounds=[(0, np.tan(75 * np.pi / 180)), (coef_c[1] - 10, coef_c[1] + 10)],
-                    #                options={'ftol': 1e-6, 'disp': True})
-                    res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 7, side == 0),
-                                   method='Powell', bounds=None,
-                                   options={'xtol': 1e-4, 'disp': DEBUG})
-                    linedelay = led_time * res.x[0] / circle_xdist
-                    print("Refined line delay at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
                     if DEBUG:
-                        view = drawline_cv(res.x, image, (0, height - 1))
-                        cv2.imshow("Refined boundary", view)
+                        cv2.imshow("Rectangle side {} band {} image {}".format(side, bi, imageid), rectangle_red)
                         cv2.waitKey(WAITKEY)
-                        cv2.destroyAllWindows()
-                refinedlinedelaylist.append(linedelay)
 
-    return linedelaylist, refinedlinedelaylist, sizelist
+                    linedelaylist.append(linedelay)
+                    metadatalist.append([bi, side, rect[1][0]])
+
+                    refinelinedelay = False
+                    if refinelinedelay:
+                        if side == 0:
+                            corner = 3
+                        else:
+                            corner = 2
+                        box = cv2.boxPoints(rect)
+                        b = box[corner][0] - a * box[corner][1]
+                        coef_c = np.array([a, b])
+                        # res = minimize(cost_at_boundary, coef_c, (crop_red, int(circle_distance), 20, side == 0),
+                        #                method='L-BFGS-B', bounds=[(0, np.tan(75 * np.pi / 180)), (coef_c[1] - 10, coef_c[1] + 10)],
+                        #                options={'ftol': 1e-6, 'disp': True})
+                        res = minimize(cost_at_boundary, coef_c, (crop_red, int(self.circle_distance), 7, side == 0),
+                                       method='Powell', bounds=None,
+                                       options={'xtol': 1e-4, 'disp': DEBUG})
+                        linedelay = self.led_time * res.x[0] / self.circle_xdist
+                        print("Refined line delay at side {} of band {}: {:.6f} ms.".format(side, bi, linedelay))
+                        if DEBUG:
+                            view = drawline_cv(res.x, image, (0, self.height - 1))
+                            cv2.imshow("Refined boundary", view)
+                            cv2.waitKey(WAITKEY)
+                            cv2.destroyAllWindows()
+                    refinedlinedelaylist.append(linedelay)
+
+        return linedelaylist, refinedlinedelaylist, metadatalist
 
 
 def main():
