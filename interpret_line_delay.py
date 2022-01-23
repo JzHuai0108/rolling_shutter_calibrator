@@ -6,6 +6,7 @@ compute line delay with an image of a LED panel captured by a rolling shutter ca
 
 import argparse
 import math
+import os
 import time
 
 import cv2
@@ -183,7 +184,7 @@ def drawPoints(pts, img):
 
     :param pts: NX2 numpy array
     :param img:
-    :return:
+    :return: vis: img with circles on
     """
     radius = 2
     # color in BGR
@@ -191,13 +192,14 @@ def drawPoints(pts, img):
 
     # Line thickness in px
     thickness = 1
-    if DEBUG:
-        vis = img.copy()
-        for pt in pts:
-            vis = cv2.circle(vis, (int(pt[0]), int(pt[1])), radius, color, thickness)
 
+    vis = img.copy()
+    for pt in pts:
+        vis = cv2.circle(vis, (int(pt[0]), int(pt[1])), radius, color, thickness)
+    if DEBUG:
         cv2.imshow("Projected world points", vis)
         cv2.waitKey(WAITKEY)
+    return vis
 
 
 def cost_at_boundary(coef, grey_img, halfbandlen, minbandlen, leftcontour):
@@ -453,7 +455,7 @@ def is_in_image(point, w, h, pad = 0):
     return -pad <= point[0] <= w + pad - 1 and -pad <= point[1] <= h + pad - 1
 
 
-def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol, side, bi):
+def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol, side, bi, imageid, outputdir):
     """
     find the segments on the convex hull that support the slanted line hypothesis
     :param pointList:
@@ -508,20 +510,20 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
 
     crop_h, crop_w = binary_red.shape
     if maxlen < 0.5 * crop_h:
-        print('Support segment length {} < {}'.format(maxlen, 2 * circle_distance))
+        print('Support segment length {} < {}'.format(maxlen, 0.5 * crop_h))
         return None, None
 
+    drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+    color_contours = (0, 255, 0)  # green - color for contours
+    color = (0, 0, 255)  # blue - color for convex hull
+    ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
+    cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
+    hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
+    for i in range(hullint.shape[0]):
+        point = hullint[i, 0, :]
+        cv2.circle(drawing, point, 2, (0, 0, 255))
+    cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
     if DEBUG:
-        drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
-        color_contours = (0, 255, 0)  # green - color for contours
-        color = (0, 0, 255)  # blue - color for convex hull
-        ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
-        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
-        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
-        for i in range(hullint.shape[0]):
-            point = hullint[i, 0, :]
-            cv2.circle(drawing, point, 2, (0, 0, 255))
-        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
         cv2.imshow("Convex hull of band {} at side {}".format(bi, side), drawing)
         cv2.waitKey(WAITKEY)
 
@@ -555,6 +557,8 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
                 side, bi, thetadeg))
         return None, None
 
+    filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
+    cv2.imwrite(filename, drawing)
     return theta, thetavotes[maxid][4]
 
 
@@ -887,6 +891,8 @@ def main():
     elif args.frame_pair:
         image_all_led = cv2.imread(args.frame_pair[0])
         image_rolling_led = cv2.imread(args.frame_pair[1])
+        frame_all_led_on_id = 0
+        frame_rolling_led_id = 1
 
     winname = "Please drag the bounding box, then press q to quit."
     if args.roi and len(args.roi) == 4:
@@ -912,27 +918,33 @@ def main():
     stream = open(args.outputfile, 'a')
     width = image_all_led.shape[1]
     height = image_all_led.shape[0]
+
+    estimator = LineDelayEstimator(args.led_time, args.roi, args.method,
+                args.blob_detector, args.manual_thresh, args.debug_dir)
+    estimator.estimate_projection_params(image_all_led, frame_all_led_on_id)
     if args.video:
         stream.write('#video: {}, image width {}, height {}\n'.format(args.video, width, height))
         stream.write('#id of the image with all LEDs on {}\n'.format(frame_all_led_on_id))
-        stream.write('#image id,box id,line delay(us),refined line delay(us),rect height(px),is_best?,elapsed time(sec)\n')
+        stream.write("#minAreaRect 0 or convexHull 1? {} detector MSER 0 or "
+                     "SimpleBlobDetector? {}".format(args.method, args.blob_detector))
+        stream.write('#image id,band,side,line delay(us),refined line delay(us),height(px),elapsed time(sec)\n')
         video_manager = VideoManager.VideoManager(args.video)
 
         found, image_rolling_led = video_manager.frameAt(frame_rolling_led_id)
         image_count = 0
         while found and image_count < args.maxframes:
             start = time.time()
-            delays, refineddelays, sizes = compute_line_delay(
-                image_all_led, image_rolling_led, args.led_time, args.roi, args.method,
-                args.blob_detector, args.manual_thresh, args.debug_dir)
+            delays, refineddelays, metadata = estimator.compute_line_delay(
+                image_rolling_led, video_manager.current_id - 1)
             end = time.time()
             if len(delays):
                 image_count += 1
+                sizes = [x[2] for x in metadata]
                 bestid = np.argmax(sizes)
                 for i, l in enumerate(delays):
-                    stream.write('{},{},{:.3f},{:.3f},{:.1f},{:d},{:.3f}\n'.format(
-                        video_manager.current_id - 1, i, l * 1000, refineddelays[i] * 1000,
-                        sizes[i], i == bestid, end - start))
+                    stream.write('{},{:d},{:d},{:.3f},{:.3f},{:.1f},{:.3f}\n'.format(
+                        video_manager.current_id - 1, metadata[i][0], metadata[i][1], l * 1000, refineddelays[i] * 1000,
+                        metadata[i][2], end - start))
 
                 print("Image {}, best line delay {:.3f} us, after refinement {:.3f} us, "
                       "refined readout time {:.2f} ms.".format(video_manager.current_id - 1,
@@ -949,18 +961,19 @@ def main():
     elif args.frame_pair:
         stream.write('#image with all LEDs on: {}, image width {}, height {}\n'.format(args.frame_pair[0], width, height))
         stream.write('#image with rolling LEDs: {}\n'.format(args.frame_pair[1]))
-        stream.write(
-            '#image id,box id,line delay(us),refined line delay(us),rect height(px),is_best?,elapsed time(sec)\n')
+        stream.write("#minAreaRect 0 or convexHull 1? {} detector MSER 0 or "
+                     "SimpleBlobDetector? {}".format(args.method, args.blob_detector))
+        stream.write('#image id,band,side,line delay(us),refined line delay(us),height(px),elapsed time(sec)\n')
         start = time.time()
-        delays, refineddelays, sizes = compute_line_delay(
-            image_all_led, image_rolling_led, args.led_time, args.roi, args.method,
-            args.blob_detector, args.manual_thresh, args.debug_dir)
+        delays, refineddelays, metadata = estimator.compute_line_delay(
+            image_rolling_led, 1)
         end = time.time()
         if len(delays):
+            sizes = [x[2] for x in metadata]
             bestid = np.argmax(sizes)
             for i, l in enumerate(delays):
-                stream.write('{},{},{:.3f},{:.3f},{:.1f},{:d},{:.3f}\n'.format(
-                    1, i, l * 1000, refineddelays[i] * 1000, sizes[i], i == bestid, end-start))
+                stream.write('{},{:d},{:d},{:.3f},{:.3f},{:.1f},{:.3f}\n'.format(
+                    1, metadata[i][0], metadata[i][1], l * 1000, refineddelays[i] * 1000, metadata[i][2], end-start))
 
             print("Image {}, best line delay by minAreaRect {:.3f} us, after refinement {:.3f} us, "
                   "refined readout time {:.2f} ms.".format(args.frame_pair[1],

@@ -65,7 +65,6 @@ def draw_circles(img, sfs, winname):
 
     cv2.imshow(winname, circle_img)
     cv2.waitKey(1000)
-    cv2.destroyAllWindows()
 
 
 def find_circles(img, roi = None, method=0, cull_by_size = True, intensity_thresh = 127, draw_result = True):
