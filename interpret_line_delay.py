@@ -33,9 +33,18 @@ class ArgumentParser(object):
             action='store_true',
             help='print and write data useful for debugging')
         self.__parser.add_argument(
+            '-f',
+            '--flip',
+            action='store_true',
+            help='vertical flip the images?')
+        self.__parser.add_argument(
             '-v',
             '--video',
             help='Path to the LED panel video')
+        self.__parser.add_argument(
+            '-von',
+            '--video_allon',
+            help='Path to the LED panel video where some frames have all LEDs on')
         self.__parser.add_argument(
             '-l',
             '--led_time',
@@ -112,7 +121,8 @@ class ArgumentParser(object):
             '--frame_rolling_led_id',
             type=int,
             default=None,
-            help='Id of a frame with columns of LEDs rolling in the video. (default: %(default)s)')
+            help='Id of the first frame with columns of LEDs rolling in the video. '
+                 'Frames since this frame will also be processed for estimating line delay. (default: %(default)s)')
 
         self.__parser.add_argument('--frame_pair', type=str, nargs=2, help=(
             'path of the image with all leds on, and path of the image with rolling LEDs columnwise'))
@@ -938,25 +948,30 @@ def main():
     frame_all_led_on_id = 30
     frame_rolling_led_id = 750
     if args.video:
-        video_manager = VideoManager.VideoManager(args.video)
+        video_manager = VideoManager.VideoManager(args.video_allon, 1.0, args.flip)
         if not video_manager.isOpened():
             video_manager.close()
-            print("Failed to open video {}".format(args.video))
+            print("Failed to open video {}".format(args.video_allon))
             return
         if args.frame_all_led_on_id:
             frame_all_led_on_id = args.frame_all_led_on_id
         else:
             frame_all_led_on_id = round(video_manager.rate * args.frame_all_led_on)
+        found, image_all_led = video_manager.frameAt(frame_all_led_on_id)
+        video_manager.close()
+
+        video_manager = VideoManager.VideoManager(args.video, 1.0, args.flip)
+        if not video_manager.isOpened():
+            video_manager.close()
+            print("Failed to open video {}".format(args.video))
+            return
         if args.frame_rolling_led_id:
             frame_rolling_led_id = args.frame_rolling_led_id
         else:
             frame_rolling_led_id = round(video_manager.rate * args.frame_rolling_led)
-
-        _, image_all_led = video_manager.frameAt(frame_all_led_on_id)
         found, image_rolling_led = video_manager.frameAt(frame_rolling_led_id)
         if not found:
             raise IOError("Rolling LED frame not found.")
-
         video_manager.close()
     elif args.frame_pair:
         image_all_led = cv2.imread(args.frame_pair[0])
@@ -998,7 +1013,7 @@ def main():
         stream.write("#minAreaRect 0 or convexHull 1? {} detector MSER 0 or "
                      "SimpleBlobDetector? {}\n".format(args.method, args.blob_detector))
         stream.write('#image id,band,side,line delay(us),refined line delay(us),height(px),elapsed time(sec)\n')
-        video_manager = VideoManager.VideoManager(args.video)
+        video_manager = VideoManager.VideoManager(args.video, 1.0, args.flip)
 
         found, image_rolling_led = video_manager.frameAt(frame_rolling_led_id)
         image_count = 0

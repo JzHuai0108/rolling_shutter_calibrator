@@ -5,8 +5,15 @@ import cv2
 
 
 class VideoManager(object):
-    def __init__(self, video_filename, rate_multiplier=1.0):
+    def __init__(self, video_filename, rate_multiplier=1.0, vflip=False):
+        """
+
+        :param video_filename:
+        :param rate_multiplier:
+        :param vflip: vertical flip the frames
+        """
         self.cap = cv2.VideoCapture(video_filename)
+        self.flip = vflip
         rate = self.cap.get(cv2.CAP_PROP_FPS)
         print("video frame rate {} in {}".format(rate, video_filename))
         if rate < 5:
@@ -52,6 +59,8 @@ class VideoManager(object):
         h, w = frame.shape[:2]
         if h > w:
             frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        if self.flip:
+            frame = cv2.flip(frame, 0)
         self.current_id = frameId + 1
         return True, frame
 
@@ -86,6 +95,8 @@ class VideoManager(object):
             print('Exceeding finish_id %d' % self.finish_id +
                   ', break the video stream')
             return False, None
+        if self.flip:
+            frame = cv2.flip(frame, 0)
         return True, frame
 
     def close(self):
