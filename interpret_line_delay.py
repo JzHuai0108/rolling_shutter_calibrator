@@ -54,14 +54,20 @@ class ArgumentParser(object):
                   'lit for'))
         self.__parser.add_argument(
             '--method',
-            type=int,
-            default=0,
-            help="which method to compute line delay 0 for minAreaRect 1 for convexHull (default: %(default)s)")
+            type=str,
+            default='hull',
+            help="method to compute line delay 'rect' for minAreaRect 'hull' for convexHull (default: %(default)s)")
         self.__parser.add_argument(
             '--blob_detector',
             type=int,
             default=0,
             help="which blob detector to detect blobs 0 for mser 1 for simpleBlobDetector (default: %(default)s)")
+        self.__parser.add_argument(
+            '--angle_tol_deg',
+            type=float,
+            default=1.0,
+            help="In the convex hull method, if two consecutive line segments on the hull have slopes close "
+                 "within angle_tol, then they will be considered in the same group. (default: %(default)s)")
         self.__parser.add_argument(
             '--manual_thresh',
             type=int,
@@ -425,7 +431,7 @@ def findSegmentsInRow(grayimage, row, mingap, minlen):
     Find the bright segments in a row of grayimage, two segments should have minimum gap, otherwise, they are merged.
     The segment list may be empty for a row if all its pixels are dark.
     :param grayimage: maybe binary image?
-    :param row:
+    :param row: row of the gray image
     :param mingap: minimum gap between consecutive segments
     :param minlen: the minimum length of a segment. A small segment should be dismissed, like a single bright pixel.
     :return: segmentlist = [segment0, segment1]; segment0 = [l0, r0], segment1 = [l1, r1]
@@ -492,6 +498,7 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
         dxy = hull[i, 0, :] - hull[i-1, 0, :]
         thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
 
+    # find the theta of most supporting edges and the longest combined length of these edges.
     # [last theta's index, last theta, accum number of thetas, accum theta, accum length]
     thetavotes = [[0, thetalist[0][0], 1, thetalist[0][0], thetalist[0][1]]]
 
@@ -500,31 +507,29 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
             thetavotes.append([i, thetalist[i][0], 1, thetalist[i][0], thetalist[i][1]])
         else:
             thetavotes[-1][1] = thetalist[i][0]
-            thetavotes[-1][2] += 1
+            w = 1 if thetalist[i][1] > circle_distance else 0  # only count long edges
+            thetavotes[-1][2] += w
             thetavotes[-1][3] += thetalist[i][0]
             thetavotes[-1][4] += thetalist[i][1]
 
+    crop_h, crop_w = binary_red.shape
+
     maxid = len(thetavotes)
     maxlen = 0
-    checksum = 0
+    maxVotes = 2
+
     for i, val in enumerate(thetavotes):
-        if val[2] >= 2 and maxlen < val[4]:
+        if val[2] > maxVotes and val[4] > 0.5 * crop_h:
+            maxVotes = val[2]
+            maxlen = val[4]
+            maxid = i
+        if val[2] >= maxVotes and val[4] > 0.5 * crop_h and val[4] > maxlen:
+            maxVotes = val[2]
             maxlen = val[4]
             maxid = i
 
-        checksum += val[2]
-        # if DEBUG:
-        #     print('{}: ref index {} ref theta {:.2f} num {:d} accum theta {:.2f} accum len {:.2f}'.format(
-        #           i, val[0], val[1] * 180 / math.pi, val[2], val[3] * 180 / math.pi, val[4]))
-    assert checksum == len(thetalist)
-
     if maxid == len(thetavotes):
-        print('No valid theta found have more than 1 votes!')
-        return None, None
-
-    crop_h, crop_w = binary_red.shape
-    if maxlen < 0.5 * crop_h:
-        print('Support segment length {} < {}'.format(maxlen, 0.5 * crop_h))
+        print('No valid theta found have more than 1 votes and enough length!')
         return None, None
 
     drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
@@ -623,7 +628,7 @@ def checkMinAreaRect(pointList, crop_w, crop_h, circle_diameter, side, bi):
     return rect
 
 
-def nonmaximasuppression(circles):
+def removeCirclesPerDistance(circles):
     numPoints = len(circles)
     # 2.identify coordinates of circles
     centers = np.zeros((numPoints, 2), dtype=np.float32)
@@ -631,7 +636,8 @@ def nonmaximasuppression(circles):
         centers[index, 0] = c.pt[0]
         centers[index, 1] = c.pt[1]
 
-    # compute distance to 4 nearest neighbors, if the distance is less than median, then discard the circle
+    # compute distance to 4 nearest neighbors, if the distance is less than median or the distance is too large,
+    # then discard the circle
     neighbor_list, distance_list = kNearestNeighbor.nearestNeighbors(centers, 4, 0.7)
     assert len(distance_list) == numPoints
     alldistances = []
@@ -641,18 +647,20 @@ def nonmaximasuppression(circles):
     print("Non maxima suppression: Median circle center distance in pixels {:.2f}".format(expected_circle_dist))
     keep_circles = []
     for i, distances in enumerate(distance_list):
-        if np.median(distances) >= expected_circle_dist * 0.8:
+        if np.median(distances) >= expected_circle_dist * 0.7 and \
+                distances[0] <= expected_circle_dist * 2:
             keep_circles.append(circles[i])
     return keep_circles
 
 
 class LineDelayEstimator(object):
-    def __init__(self, led_time, roi, method, blob_detector, manual_thresh=None, debug_dir=''):
+    def __init__(self, led_time, roi, method, blob_detector, angle_tol_deg, manual_thresh=None, debug_dir=''):
         """
         :param led_time: the duration a LED light is bright in milliseconds.
         :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on.
-        :param method 0 minAreaRect fitting, 1 convexHull fitting
+        :param method rect minAreaRect fitting, hull convexHull fitting
         :param blob_detector 0 mser 1 simpleBlobDetector
+        :param angle_tol_deg angle tolerance of slopes to affirm that two consecutive segments in a hull can be merged.
         :param debug_dir: directory to save the debug info
         """
 
@@ -660,6 +668,7 @@ class LineDelayEstimator(object):
         self.roi = roi
         self.method = method
         self.blob_detector = blob_detector
+        self.angle_tol_deg = angle_tol_deg
         self.manual_thresh = manual_thresh
         self.debug_dir = debug_dir
         self.height = 0
@@ -668,11 +677,14 @@ class LineDelayEstimator(object):
         self.D = None
         self.R_CW = None
         self.t_CW = None
-        self.roi_rectified_int = None
+        self.roi_rectified_int = None # [top left bottom right]
+        # distance between circle horizontally in the central area of the raw image where the distortion is small.
+        # It is used to compute the line delay.
         self.circle_xdist = 0
+        # circle distance in pixels in the rectified image. Its value can be much different
+        # from circle_xdist because of the undistortion operation.
         self.circle_distance = 0
-        self.circle_diameter = 0
-
+        self.circle_diameter = 0  # circle diameter in pixels in the rectified image.
 
     def estimate_projection_params(self, image_all_leds_on, imageid):
         """
@@ -693,7 +705,7 @@ class LineDelayEstimator(object):
         intensity_thresh = 127
         circles = findCircles.find_circles(image_all_leds_on, self.roi, self.blob_detector,
                                            intensity_thresh=intensity_thresh, draw_result=DEBUG)
-        circles = nonmaximasuppression(circles)
+        circles = removeCirclesPerDistance(circles)
         if DEBUG:
             filename = os.path.join(self.debug_dir, 'image_all_leds_on_{}.jpg'.format(imageid))
             cv2.imwrite(filename, image_all_leds_on)
@@ -709,20 +721,22 @@ class LineDelayEstimator(object):
         coordinates, self.circle_xdist = kNearestNeighbor.assignCoordinatesToPoints(centers, -1)
         drawCoordinates(circles, coordinates, image_all_leds_on)
 
-        objp = np.zeros((1, numPoints, 3), np.float32)
-        corners = np.zeros((1, numPoints, 2), np.float32)
-        for i in range(numPoints):
-            objp[0, i, :2] = coordinates[i, :]
-            corners[0, i, :] = centers[i, :]
+        valid_coordinates, valid_centers = kNearestNeighbor.keepValidCoordinates(coordinates, centers)
+        numValidPoints = valid_centers.shape[0]
+        objp = np.zeros((1, numValidPoints, 3), np.float32)
+        corners = np.zeros((1, numValidPoints, 2), np.float32)
+        for i in range(numValidPoints):
+            objp[0, i, :2] = valid_coordinates[i, :]
+            corners[0, i, :] = valid_centers[i, :]
 
         self.K, self.D, self.R_CW, self.t_CW = calibrateCamera.calibrate_camera(objp, corners, (self.width, self.height))
 
         # Visualize circles in the rectified image.
         undistorted_leds = calibrateCamera.undistort(self.K, self.D, self.R_CW, image_all_leds_on)
-        projected = calibrateCamera.projectPoints(coordinates, self.R_CW, self.t_CW, self.K)
+        projected = calibrateCamera.projectPoints(valid_coordinates, self.R_CW, self.t_CW, self.K)
         drawing = drawPoints(projected, undistorted_leds)
 
-        roi_world_coords = kNearestNeighbor.boundingRect(coordinates)
+        roi_world_coords = kNearestNeighbor.boundingRect(valid_coordinates)
         pad = 0.4  # The pad is set a bit larger than the radius of a circle considering that the circle distance is 1.
         lefttop = [roi_world_coords[1] - pad, roi_world_coords[0] - pad]
         rightbottom = [roi_world_coords[3] + pad, roi_world_coords[2] + pad]
@@ -741,6 +755,16 @@ class LineDelayEstimator(object):
         circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
         circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_world_coords[3] - roi_world_coords[1])
         self.roi_rectified_int = [int(roi_rectified_px[0]), int(roi_rectified_px[1]), int(roi_rectified_px[2]), int(roi_rectified_px[3])]
+        pad = 5
+        if self.roi_rectified_int[0] < 0:
+            self.roi_rectified_int[0] = pad
+        if self.roi_rectified_int[1] < 0:
+            self.roi_rectified_int[1] = pad
+        if self.roi_rectified_int[2] > self.height:
+            self.roi_rectified_int[2] = self.height - pad
+        if self.roi_rectified_int[3] > self.width:
+            self.roi_rectified_int[3] = self.width - pad
+
         self.circle_distance = (circle_dist_x + circle_dist_y) * 0.5
         self.circle_diameter = self.circle_distance * 5 / 8  # on the LED panel v4, circle distance is 8 mm, circle diamater is 5 mm.
         print("Circle distance in the rectified image along x {:.3f} along y {:.3f} mean {:.3f}".
@@ -758,6 +782,7 @@ class LineDelayEstimator(object):
 
         :param image_rolling_leds: image where the LED columns are rolling on, h x w x 3, used for fitting the slanted line.
         :param imageid for image_rolling_leds
+        :param angle_tol_deg
         :return: line_delay: in the same unit as led_time.
         """
         assert self.height == image_rolling_leds.shape[0] and self.width == image_rolling_leds.shape[1], \
@@ -784,14 +809,16 @@ class LineDelayEstimator(object):
             crop_red = image[:, :, 2]
 
         if self.manual_thresh:
-            _, binary_red = cv2.threshold(crop_red, self.manual_thresh, 255, cv2.THRESH_BINARY)
+            threshold, binary_red = cv2.threshold(crop_red, self.manual_thresh, 255, cv2.THRESH_BINARY)
         else:
-            _, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
+            threshold, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
 
         # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
         # And adaptiveThreshold does not work well.
         # binary_red = cv2.adaptiveThreshold(crop_red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
         #                                    cv2.THRESH_BINARY, 11, 2)
+
+        print("Threshold to binarize image {}.".format(threshold))
 
         if DEBUG:
             filename = os.path.join(self.debug_dir, 'image_rolling_leds_{}.jpg'.format(imageid))
@@ -812,16 +839,18 @@ class LineDelayEstimator(object):
             filename = os.path.join(self.debug_dir, 'Binary red channel of image {}.jpg'.format(imageid))
             cv2.imwrite(filename, binary_red)
 
-            cv2.imshow(winname, vis)
-            cv2.waitKey(WAITKEY)
+            # cv2.imshow(winname, vis)
+            # cv2.waitKey(WAITKEY)
 
         rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
         crop_h = binary_red.shape[0]
         blocklists = []
+        # 5 = 2^2 + 1^2 which represent the distance between two consecutive segments in the worst case.
+        distance_multiplier = 2.3  # math.sqrt(5) + tolerance,
         # for each row of the rectified ROI
         for r in range(crop_h):
             # find the bright segments assuming that the segments are separated by at least two circle distances,
-            segmentlist = findSegmentsInRow(binary_red, r, 2 * self.circle_distance, 3)
+            segmentlist = findSegmentsInRow(binary_red, r, self.circle_distance * distance_multiplier, 3)
             if segmentlist:
                 # merge the segmentlist to blocklists, i.e., update frontiers of blocks or initialize blocks.
                 # Here we use a simplistic approach to solve the Hungarian problem,
@@ -838,7 +867,7 @@ class LineDelayEstimator(object):
                             minblock = di
                             mindistance = dist
 
-                    if mindistance < self.circle_distance * 1.5:
+                    if mindistance < self.circle_distance * distance_multiplier:
                         segmentToBlock.append(minblock)
                     else:
                         segmentToBlock.append(-1)
@@ -872,8 +901,8 @@ class LineDelayEstimator(object):
         for bi, block in enumerate(blocklists):
             for side in range(2):
                 pointList = block.getContour(side)
-                if self.method == 1:
-                    tol = 1.0 * math.pi / 180
+                if self.method == 'hull':
+                    tol = self.angle_tol_deg * math.pi / 180
                     thetaCtr, supportlength = findSupportContourSegment(pointList, binary_red,
                                                                         self.circle_distance, tol, side, bi,
                                                                         imageid, self.debug_dir)
@@ -883,7 +912,7 @@ class LineDelayEstimator(object):
                     linedelaylist.append(linedelay)
                     metadatalist.append([bi, side, supportlength])
                     refinedlinedelaylist.append(linedelay)
-                elif self.method == 0:
+                elif self.method == 'rect':
                     rect = checkMinAreaRect(pointList, crop_w, crop_h, self.circle_diameter, side, bi)
                     if rect is None:
                        continue
@@ -1005,7 +1034,7 @@ def main():
     height = image_all_led.shape[0]
 
     estimator = LineDelayEstimator(args.led_time, args.roi, args.method,
-                args.blob_detector, args.manual_thresh, args.debug_dir)
+                args.blob_detector, args.angle_tol_deg, args.manual_thresh, args.debug_dir)
     estimator.estimate_projection_params(image_all_led, frame_all_led_on_id)
     if args.video:
         stream.write('#video: {}, image width {}, height {}\n'.format(args.video, width, height))

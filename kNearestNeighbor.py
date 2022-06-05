@@ -13,6 +13,9 @@ def nearestNeighbors(trainData, k=3, cutoffratio=0.7):
     """
     find the nearest neighbors for each element of trainData.
     :param trainData: e.g. np.random.randint(0,100,(25,2)).astype(np.float32)
+    :param k: max number of neighbors to keep
+    :param cutoffratio: if a neighbor's distance * ratio > the nearest neighbor's distance,
+      then this neighbor will be excluded. 0.7 is for a square's diagonal vs its edge.
     :return: the k nearest neighbors of each element of trainData.
     [[(angle, dist, index in trainData), ...], ...]
     """
@@ -50,25 +53,42 @@ def isCloseToInteger(val, tol):
     return abs(val - round(val)) < tol
 
 
-def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffratio=0.7):
+def keepValidCoordinates(coordinates, centers):
+    if coordinates.shape != centers.shape:
+        raise Exception("Centers and coordinates have incompatible shape: coordinates.shape {}, centers.shape {}.".
+                        format(coordinates.shape, centers.shape))
+    valid_coordinates = []
+    valid_centers = []
+    for id, coordxy in enumerate(coordinates):
+        if coordxy[0] == SENTINEL or coordxy[1] == SENTINEL:
+            continue
+        else:
+            valid_coordinates.append(coordxy)
+            valid_centers.append(centers[id, :])
+    return np.array(valid_coordinates), np.array(valid_centers)
+
+
+def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1):
     """
     Assign coordinates to points.
     First find the largest connected component, then choose the point closest to its gravity center as the origin,
     and assign coordinates to points in the component.
     For other points not in the largest component, use estimated point distance to compute their coordinates.
-    :param circle_centers: {(x, y)} typically in pixel units. x axis is from left to right, y axis from top to bottom.
+    :param circle_centers: numpy array each row is (x, y) in pixel units. x axis is from left to right, y axis from top to bottom.
     :param expected_circle_dist: expected circle distance. If -1, it will be estimated.
     :param cutoffratio: in selecting neighbors for a point, a candidate will be dismissed if
     its distance x cutoffratio > the nearest neighbor's distance.
     :return: coordinates for circle centers. A point's coordinates will be set to sentinel if
         coordinate determination fails.
-        Also return the average circle distance.
+        Also return distance between circle horizontally in the central area of raw image where the distortion is small.
     """
-    angle_tolerance = 10 * math.pi / 180  # the allowed angle uncertainty in checking if two circles
+    # TODO: maybe 15 deg is also good.
+    angle_tolerance = 15 * math.pi / 180  # the allowed angle uncertainty in checking if two circles
     # satisfy the horizontal, vertical or diagonal relative positions.
-    dist_tolerance = 10  # the uncertainty allowed in checking if two circles satisfy the expected distance.
+    # dist_tolerance = 10  # the uncertainty allowed in checking if two circles satisfy the expected distance.
     round_tolerance = 0.2  # allowed uncertainty in checking if a coordinate is close to an integer.
     led_panel_cols = 10
+    cutoffratio = 0.8  # >0.7 = sqrt(2)/2 to exclude diagonals and to keep only horizontal and vertical edges.
 
     neighbor_list, distance_list = nearestNeighbors(circle_centers, 4, cutoffratio)
 
@@ -78,30 +98,28 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
         for distances in distance_list:
             alldistances.extend(distances)
         expected_circle_dist = np.median(alldistances)
-        print("Median circle center distance in pixels {:.2f}".format(expected_circle_dist))
-    expected_diagonal_dist = expected_circle_dist * math.sqrt(2)
+        print("Median circle center distance of all LEDs in pixels {:.2f}".format(expected_circle_dist))
+    # expected_diagonal_dist = expected_circle_dist * math.sqrt(2)
 
     # curate neighbors based on distance
-    culled_neighbor_list = []
-    culled_distance_list = []
-    for index, neighbors in enumerate(neighbor_list):
-        culled_neighbors = []
-        culled_distances = []
-        for nid, neig in enumerate(neighbors):
-            if distance_list[index][nid] < expected_diagonal_dist + dist_tolerance:
-                culled_neighbors.append(neig)
-                # xdist = abs(circle_centers[index, 0] - circle_centers[neig, 0])
-                dist = distance_list[index][nid]
-                culled_distances.append(dist)
-        culled_neighbor_list.append(culled_neighbors)
-        culled_distance_list.extend(culled_distances)
-    refined_dist = np.median(culled_distance_list)
-    print("Refined circle center distance in pixels {:.2f}".format(refined_dist))
+    # culled_neighbor_list = []
+    # culled_distance_list = []
+    # for index, neighbors in enumerate(neighbor_list):
+    #     culled_neighbors = []
+    #     culled_distances = []
+    #     for nid, neig in enumerate(neighbors):
+    #         if distance_list[index][nid] < expected_diagonal_dist + dist_tolerance:
+    #             culled_neighbors.append(neig)
+    #             # xdist = abs(circle_centers[index, 0] - circle_centers[neig, 0])
+    #             dist = distance_list[index][nid]
+    #             culled_distances.append(dist)
+    #     culled_neighbor_list.append(culled_neighbors)
+    #     culled_distance_list.extend(culled_distances)
 
     # find largest connected component of circles
     numcircles = circle_centers.shape[0]
     g = largestComponent.Graph(numcircles)
-    for index, neighbors in enumerate(culled_neighbor_list):
+    for index, neighbors in enumerate(neighbor_list):
         for neighbor in neighbors:
                 g.addEdge(index, neighbor)
     cc = g.connectedComponents()
@@ -122,8 +140,21 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
     for c in maxcomponent:
         distances.append(np.linalg.norm(circle_centers[c, :] - mc_center))
 
-    seed_mc_index = np.argmin(distances)
+    sortindices = np.argsort(distances)
+    seed_mc_index = sortindices[0]
+    # seed_mc_index = np.argmin(distances)
     seed_index = maxcomponent[seed_mc_index]
+
+    # Compute the horizontal distance based on the circles in the central area of the LED panel.
+    central_circle_indices = list()
+    for idist in range(9):
+        mc_index = sortindices[idist]
+        central_circle_indices.append(maxcomponent[mc_index])
+    central_dists = []
+    for icircle in central_circle_indices:
+        central_dists.extend(distance_list[icircle])
+    refined_dist = np.median(central_dists)
+    print("Circle center distance at the central area of the LED panel in pixels {:.2f}".format(refined_dist))
 
     # mark the circles in the largest component with nominal coordinates
     coordinates = np.full((numcircles, 2), SENTINEL, dtype=int)
@@ -137,24 +168,25 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1, cutoffrat
             neighbor_updated = False
             angle, dist = relativeAngleAndDistance(circle_centers[c, :], circle_centers[neighbor, :])
             delta = np.array([SENTINEL, SENTINEL])
-            if abs(dist - expected_circle_dist) < dist_tolerance:
-                if - angle_tolerance < angle < angle_tolerance:
-                    delta = np.array([1, 0])
-                if math.pi * 0.5 - angle_tolerance < angle < math.pi * 0.5 + angle_tolerance:
-                    delta = np.array([0, 1])
-                if math.pi - angle_tolerance < angle or angle < - math.pi + angle_tolerance:
-                    delta = np.array([-1, 0])
-                if - math.pi * 0.5 - angle_tolerance < angle < - math.pi * 0.5 + angle_tolerance:
-                    delta = np.array([0, -1])
-            elif abs(dist - expected_diagonal_dist) < dist_tolerance:
-                if - angle_tolerance < angle - math.pi * 0.25 < angle_tolerance:
-                    delta = np.array([1, 1])
-                if - angle_tolerance < angle - math.pi * 0.75 < angle_tolerance:
-                    delta = np.array([-1, 1])
-                if - angle_tolerance < angle + math.pi * 0.25 < angle_tolerance:
-                    delta = np.array([1, -1])
-                if - angle_tolerance < angle + math.pi * 0.75 < angle_tolerance:
-                    delta = np.array([-1, -1])
+            # if abs(dist - expected_circle_dist) < dist_tolerance:
+            if - angle_tolerance < angle < angle_tolerance:
+                delta = np.array([1, 0])
+            if math.pi * 0.5 - angle_tolerance < angle < math.pi * 0.5 + angle_tolerance:
+                delta = np.array([0, 1])
+            if math.pi - angle_tolerance < angle or angle < - math.pi + angle_tolerance:
+                delta = np.array([-1, 0])
+            if - math.pi * 0.5 - angle_tolerance < angle < - math.pi * 0.5 + angle_tolerance:
+                delta = np.array([0, -1])
+            # The diagonal cases are not considered as we intentionally exclude such neighbors.
+            # elif abs(dist - expected_diagonal_dist) < dist_tolerance:
+            #     if - angle_tolerance < angle - math.pi * 0.25 < angle_tolerance:
+            #         delta = np.array([1, 1])
+            #     if - angle_tolerance < angle - math.pi * 0.75 < angle_tolerance:
+            #         delta = np.array([-1, 1])
+            #     if - angle_tolerance < angle + math.pi * 0.25 < angle_tolerance:
+            #         delta = np.array([1, -1])
+            #     if - angle_tolerance < angle + math.pi * 0.75 < angle_tolerance:
+            #         delta = np.array([-1, -1])
 
             if delta[0] != SENTINEL:
                 if coordinates[c, 0] != SENTINEL:
