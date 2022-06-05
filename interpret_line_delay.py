@@ -788,7 +788,7 @@ class LineDelayEstimator(object):
         assert self.height == image_rolling_leds.shape[0] and self.width == image_rolling_leds.shape[1], \
             "The image with all LEDs on and the image of rolling columns of LEDs should have the same shape"
 
-        # TODO(jhuai): Normalization does not seem very helpful.
+        # Normalization does not seem very helpful.
         image_rolling_leds_norm = cv2.normalize(image_rolling_leds, None, 0, 255, norm_type=cv2.NORM_MINMAX)
 
         undistorted_rolling_leds = calibrateCamera.undistort(self.K, self.D, self.R_CW, image_rolling_leds_norm)
@@ -967,6 +967,20 @@ class LineDelayEstimator(object):
         return linedelaylist, refinedlinedelaylist, metadatalist
 
 
+class ValueAccumulator(object):
+    def __init__(self):
+        self.valueList = []
+
+    def append(self, val):
+        self.valueList.append(val)
+
+    def median(self):
+        return np.median(self.valueList)
+
+    def count(self):
+        return len(self.valueList)
+
+
 def main():
     global DEBUG
     global WAITKEY
@@ -976,7 +990,10 @@ def main():
     WAITKEY = args.waitkey
     frame_all_led_on_id = 30
     frame_rolling_led_id = 750
+    delayAccum = ValueAccumulator()
     if args.video:
+        if not args.video_allon:
+            args.video_allon = args.video
         video_manager = VideoManager.VideoManager(args.video_allon, 1.0, args.flip)
         if not video_manager.isOpened():
             video_manager.close()
@@ -1065,12 +1082,15 @@ def main():
                                                                delays[bestid] * 1000,
                                                                refineddelays[bestid] * 1000,
                                                                refineddelays[bestid] * height))
+                delayAccum.append(delays[bestid])
             else:
                 print("Failed to estimate line delay for image {}!".format(video_manager.current_id - 1))
             cv2.destroyAllWindows()
             found, image_rolling_led = video_manager.nextFrame()
             stream.flush()
         video_manager.close()
+        stream.write('Median line delay (us) median readout time (ms) #samples\n{}, {}, {}\n'.
+                     format(delayAccum.median() * 1000, delayAccum.median() * height, delayAccum.count()))
         stream.close()
     elif args.frame_pair:
         stream.write('#image with all LEDs on: {}, image width {}, height {}\n'.format(args.frame_pair[0], width, height))
