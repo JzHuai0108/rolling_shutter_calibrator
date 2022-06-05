@@ -513,24 +513,23 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
             thetavotes[-1][4] += thetalist[i][1]
 
     crop_h, crop_w = binary_red.shape
+    minlenratio = 0.5  # the combined support edge length should be greater than crop_h * ratio to be considered valid.
 
-    maxid = len(thetavotes)
+    maxlenid = len(thetavotes)
     maxlen = 0
-    maxVotes = 2
+
+    maxVoteId = len(thetavotes)
+    maxVoteLen = 0
+    maxVotes = 0
 
     for i, val in enumerate(thetavotes):
-        if val[2] > maxVotes and val[4] > 0.5 * crop_h:
+        if val[2] > maxVotes or (val[2] == maxVotes and val[4] > maxVoteLen):
             maxVotes = val[2]
+            maxVoteLen = val[4]
+            maxVoteId = i
+        if val[4] > maxlen:
             maxlen = val[4]
-            maxid = i
-        if val[2] >= maxVotes and val[4] > 0.5 * crop_h and val[4] > maxlen:
-            maxVotes = val[2]
-            maxlen = val[4]
-            maxid = i
-
-    if maxid == len(thetavotes):
-        print('No valid theta found have more than 1 votes and enough length!')
-        return None, None
+            maxlenid = i
 
     drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
     color_contours = (0, 255, 0)  # green - color for contours
@@ -546,6 +545,16 @@ def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol,
         winname = "Convex hull of band {} at side {}".format(bi, side)
         cv2.imshow(winname, drawing)
         cv2.waitKey(WAITKEY)
+
+    print('maxlen {:.2f} maxlen votes {}, max votes {} maxvotes len {:.2f}.'.
+          format(maxlen, thetavotes[maxlenid][2], maxVotes, thetavotes[maxVoteId][4]))
+    if maxlen > minlenratio * crop_h and thetavotes[maxlenid][2] >= 2:
+        maxid = maxlenid
+    elif maxVotes >= 2 and thetavotes[maxVoteId][4] > minlenratio * crop_h:
+        maxid = maxVoteId
+    else:
+        print('No valid theta found have more than 1 votes and enough length!')
+        return None, None
 
     # check that the supporting segments are not too close to border
     padding = circle_distance * 0.625
