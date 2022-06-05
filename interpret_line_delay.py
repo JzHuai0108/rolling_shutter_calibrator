@@ -330,6 +330,14 @@ def getContour(pointList):
     return cnt
 
 
+def getHeight(pointList):
+    """
+    :param pointList: each point (row id, col id) in row ascending order
+    :return:
+    """
+    return pointList[-1][0] - pointList[0][0]
+
+
 def find_last_le(pointlist, dim, val):
     """
     find the last row of pointlist with the value at dim <= val
@@ -376,6 +384,12 @@ class TiltedBlock(object):
 
     def __str__(self):
         return "frontier row {}, frontier colrange {}".format(self.frontierRow, self.frontier)
+
+    def getContourHeight(self, side):
+        if side == 0:
+            return getHeight(self.leftPointList)
+        else:
+            return getHeight(self.rightPointList)
 
     def getContour(self, side):
         """
@@ -909,6 +923,9 @@ class LineDelayEstimator(object):
         crop_h, crop_w = binary_red.shape
         for bi, block in enumerate(blocklists):
             for side in range(2):
+                contourHeight = block.getContourHeight(side)
+                if contourHeight < self.circle_distance * 2.3:
+                    continue
                 pointList = block.getContour(side)
                 if self.method == 'hull':
                     tol = self.angle_tol_deg * math.pi / 180
