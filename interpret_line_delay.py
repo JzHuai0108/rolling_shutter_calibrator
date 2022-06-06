@@ -16,6 +16,7 @@ from scipy.optimize import minimize
 import calibrateCamera
 import findCircles
 import kNearestNeighbor
+import uniqueSegmentToBlock
 import VideoManager
 
 
@@ -895,6 +896,7 @@ class LineDelayEstimator(object):
                     else:
                         segmentToBlock.append(-1)
 
+                segmentlist, segmentToBlock, _ = uniqueSegmentToBlock.uniqueSegmentToBlock(segmentlist, segmentToBlock)
                 for si, bi in enumerate(segmentToBlock):
                     if bi >= 0:
                         # print('Update frontier with segment {} for block {} at row {}'.format(segmentlist[si], bi, r))
