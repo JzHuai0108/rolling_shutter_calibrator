@@ -59,7 +59,8 @@ def keepValidCoordinates(coordinates, centers):
                         format(coordinates.shape, centers.shape))
     valid_coordinates = []
     valid_centers = []
-    for id, coordxy in enumerate(coordinates):
+    for id in range(coordinates.shape[0]):
+        coordxy = coordinates[id, :]
         if coordxy[0] == SENTINEL or coordxy[1] == SENTINEL:
             continue
         else:
@@ -255,8 +256,9 @@ def boundingRect(coordinates):
     :param coordinates:
     :return: [top, left, bottom, right]
     """
-    xcoords = coordinates[:, 0]
-    ycoords = coordinates[:, 1]
+    copycoordinates = coordinates.copy()
+    xcoords = copycoordinates[:, 0]
+    ycoords = copycoordinates[:, 1]
     xcoords.sort()
     ycoords.sort()
     left = xcoords[0]
