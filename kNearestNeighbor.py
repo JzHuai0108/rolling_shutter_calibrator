@@ -142,7 +142,6 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1):
 
     sortindices = np.argsort(distances)
     seed_mc_index = sortindices[0]
-    # seed_mc_index = np.argmin(distances)
     seed_index = maxcomponent[seed_mc_index]
 
     # Compute the horizontal distance based on the circles in the central area of the LED panel.

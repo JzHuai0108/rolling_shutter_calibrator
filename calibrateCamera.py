@@ -52,6 +52,7 @@ def calibrate_camera(objp, corners, img_shape):
     print("DIM=" + str(img_shape))
     print("K=np.array(" + str(K.tolist()) + ")")
     print("D=np.array(" + str(D.tolist()) + ")")
+    print('rvec=np.array(' + str(rvecs[0].T) + ')')
     return K, D, R_CW, t_CW
 
 

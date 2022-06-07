@@ -166,7 +166,7 @@ def find_circles(img, roi = None, method=0, cull_by_size = True, intensity_thres
         # remove circles too small or too large
         fraction = 0.64
         medianDiameter = np.median([x.size for x in sfs])
-        print('diameter median {}'.format(medianDiameter))
+        print('diameter median {:.2f}'.format(medianDiameter))
         sfs = [x for x in sfs if medianDiameter * fraction < x.size < medianDiameter / fraction]
 
     if draw_result:
