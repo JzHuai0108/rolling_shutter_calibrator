@@ -200,19 +200,16 @@ def drawline_cv(coef, img, yrange):
     return image
 
 
-def drawPoints(pts, img):
+def drawPoints(pts, img, radius = 2, color = (0, 255, 0), thickness = 1):
     """
 
-    :param pts: NX2 numpy array
+    :param pts: NX2 numpy array, each x, y, x from left to right, y top to bottom.
+    :param radius circle radius
+    :param color BGR
+    :param thickness circle thickness in pixels
     :param img:
     :return: vis: img with circles on
     """
-    radius = 2
-    # color in BGR
-    color = (0, 255, 0)
-
-    # Line thickness in px
-    thickness = 1
 
     vis = img.copy()
     for pt in pts:
@@ -490,122 +487,6 @@ def is_in_image(point, w, h, pad = 0):
     return -pad <= point[0] <= w + pad - 1 and -pad <= point[1] <= h + pad - 1
 
 
-def findSupportContourSegment(pointList, binary_red, circle_distance, angle_tol, side, bi, imageid, outputdir):
-    """
-    find the segments on the convex hull that support the slanted line hypothesis
-    :param pointList:
-    :param binary_red:
-    :param circle_distance:
-    :param angle_tol: max difference between orientations of line segments in one group, in radians.
-    :param side: 0 for left, 1 for right
-    :param bi:block inddex
-    :return:
-    """
-    hull = cv2.convexHull(pointList, clockwise=False)
-    if hull.shape[0] < 4:
-        print('Not valid hull found for contour at side {} of band {}.'.format(side, bi))
-        return None, None
-
-    thetalist = []  # turning angles for (0, -1), (1, 0), ..., (n-1, n-2)
-    dxy = hull[0, 0, :] - hull[-1, 0, :]
-    thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
-    for i in range(1, hull.shape[0]):
-        dxy = hull[i, 0, :] - hull[i-1, 0, :]
-        thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
-
-    # find the theta of most supporting edges and the longest combined length of these edges.
-    # [last theta's index, last theta, accum number of thetas, accum theta, accum length]
-    thetavotes = [[0, thetalist[0][0], 1, thetalist[0][0], thetalist[0][1]]]
-
-    for i in range(1, len(thetalist)):
-        if abs(thetalist[i][0] - thetavotes[-1][1]) > angle_tol:
-            thetavotes.append([i, thetalist[i][0], 1, thetalist[i][0], thetalist[i][1]])
-        else:
-            thetavotes[-1][1] = thetalist[i][0]
-            w = 1 if thetalist[i][1] > circle_distance else 0  # only count long edges
-            thetavotes[-1][2] += w
-            thetavotes[-1][3] += thetalist[i][0]
-            thetavotes[-1][4] += thetalist[i][1]
-
-    crop_h, crop_w = binary_red.shape
-    minlenratio = 0.5  # the combined support edge length should be greater than crop_h * ratio to be considered valid.
-
-    maxlenid = len(thetavotes)
-    maxlen = 0
-
-    maxVoteId = len(thetavotes)
-    maxVoteLen = 0
-    maxVotes = 0
-
-    for i, val in enumerate(thetavotes):
-        if val[2] > maxVotes or (val[2] == maxVotes and val[4] > maxVoteLen):
-            maxVotes = val[2]
-            maxVoteLen = val[4]
-            maxVoteId = i
-        if val[4] > maxlen:
-            maxlen = val[4]
-            maxlenid = i
-
-    drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
-    color_contours = (0, 255, 0)  # green - color for contours
-    color = (0, 0, 255)  # blue - color for convex hull
-    ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
-    cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
-    hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
-    for i in range(hullint.shape[0]):
-        point = hullint[i, 0, :]
-        cv2.circle(drawing, point, 2, (0, 0, 255))
-    cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
-    if DEBUG:
-        winname = "Convex hull of band {} at side {}".format(bi, side)
-        cv2.imshow(winname, drawing)
-        cv2.waitKey(WAITKEY)
-
-    print('maxlen {:.2f} maxlen votes {}, max votes {} maxvotes len {:.2f}.'.
-          format(maxlen, thetavotes[maxlenid][2], maxVotes, thetavotes[maxVoteId][4]))
-    if maxlen > minlenratio * crop_h and thetavotes[maxlenid][2] >= 2:
-        maxid = maxlenid
-    elif maxVotes >= 2 and thetavotes[maxVoteId][4] > minlenratio * crop_h:
-        maxid = maxVoteId
-    else:
-        print('No valid theta found have more than 1 votes and enough length!')
-        return None, None
-
-    # check that the supporting segments are not too close to border
-    padding = circle_distance * 0.625
-    startpointid = thetavotes[maxid][0] - 1
-    if startpointid == -1:
-        supportpoints = hull[0:thetavotes[maxid][2], 0, :]
-        supportpoints = np.vstack((hull[-1, 0, :], supportpoints))
-    else:
-        supportpoints = hull[startpointid:(thetavotes[maxid][0] + thetavotes[maxid][2]), 0, :]
-
-    supportcenter = np.mean(supportpoints, 0)
-    if supportcenter[0] < padding or supportcenter[1] < padding or \
-            supportcenter[0] > crop_w - padding or supportcenter[1] > crop_h - padding:
-        if DEBUG:
-            print("Contour at side {} of band {} discarded for "
-                  "its contour supporting center x {:.2f} or y {:.2f} to border < {:.2f}.".format(
-                side, bi, supportcenter[0], supportcenter[1], padding))
-        return None, None
-
-    theta = thetavotes[maxid][3] / thetavotes[maxid][2]
-    if theta < 0:
-        theta += math.pi
-    thetadeg = theta * 180 / math.pi
-    print('Contour check found theta {:.2f} deg.'.format(thetadeg))
-    if thetadeg < 5 or thetadeg > 85:
-        if DEBUG:
-            print("Contour at side {} of band {} discarded for "
-                  "almost vertical minAreaRect of slope {:.2f} deg.".format(
-                side, bi, thetadeg))
-        return None, None
-
-    filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
-    cv2.imwrite(filename, drawing)
-    return theta, thetavotes[maxid][4]
-
-
 def checkMinAreaRect(pointList, crop_w, crop_h, circle_diameter, side, bi):
     rect = cv2.minAreaRect(pointList)
     print('Crop image w {} h {}, rect x {:.2f} px, y {:.2f} px, h {:.2f} px, w {:.2f} px, '
@@ -773,17 +654,17 @@ class LineDelayEstimator(object):
             cv2.destroyAllWindows()
 
         # Visualize circles in the original image
-        coordinates3d = np.zeros((1, valid_coordinates.shape[0], 3), dtype=np.float32)
-        for i in range(valid_coordinates.shape[0]):
-            coordinates3d[0, i, :2] = valid_coordinates[i, :]
-        rvec, _= cv2.Rodrigues(self.R_CW)
-        distorted = cv2.projectPoints(coordinates3d, rvec, self.t_CW, self.K, self.D)
-        drawing = drawPoints(distorted[0][:, 0, :], image_all_leds_on)
-        if DEBUG:
-            cv2.imshow("Circles on original image", drawing)
-            filename = os.path.join(self.debug_dir, 'circles_image_all_leds_on_{}.jpg'.format(imageid))
-            cv2.imwrite(filename, drawing)
-            cv2.destroyAllWindows()
+        # coordinates3d = np.zeros((1, valid_coordinates.shape[0], 3), dtype=np.float32)
+        # for i in range(valid_coordinates.shape[0]):
+        #     coordinates3d[0, i, :2] = valid_coordinates[i, :]
+        # rvec, _= cv2.Rodrigues(self.R_CW)
+        # distorted = cv2.projectPoints(coordinates3d, rvec, self.t_CW, self.K, self.D)
+        # drawing = drawPoints(distorted[0][:, 0, :], image_all_leds_on)
+        # if DEBUG:
+        #     cv2.imshow("Circles on original image", drawing)
+        #     filename = os.path.join(self.debug_dir, 'circles_image_all_leds_on_{}.jpg'.format(imageid))
+        #     cv2.imwrite(filename, drawing)
+        #     cv2.destroyAllWindows()
 
         roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
         print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
@@ -791,7 +672,8 @@ class LineDelayEstimator(object):
         # get circle distance in pixels in the rectified image
         circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
         circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_world_coords[3] - roi_world_coords[1])
-        self.roi_rectified_int = [int(roi_rectified_px[0]), int(roi_rectified_px[1]), int(roi_rectified_px[2]), int(roi_rectified_px[3])]
+        self.roi_rectified_int = [int(roi_rectified_px[0]), int(roi_rectified_px[1]),
+                                  int(roi_rectified_px[2]), int(roi_rectified_px[3])]
         pad = 5
         if self.roi_rectified_int[0] < 0:
             self.roi_rectified_int[0] = pad
@@ -803,9 +685,213 @@ class LineDelayEstimator(object):
             self.roi_rectified_int[3] = self.width - pad
 
         self.circle_distance = (circle_dist_x + circle_dist_y) * 0.5
-        self.circle_diameter = self.circle_distance * 5 / 8  # on the LED panel v4, circle distance is 8 mm, circle diamater is 5 mm.
+        # on the LED panel v4, circle distance is 8 mm, circle diamater is 5 mm.
+        self.circle_diameter = self.circle_distance * 5 / 8
         print("Circle distance in the rectified image along x {:.3f} along y {:.3f} mean {:.3f}".
               format(circle_dist_x, circle_dist_y, self.circle_distance))
+
+        self.checkDistortedCoordinatesInRawImage(image_all_leds_on)
+
+    def distortedCoordinatesInRawImage(self, pt_cropped):
+        """
+        get distorted coordinates in the raw image of a point in the cropped rectified image.
+        :param pt_cropped: point coordinates in the cropped rectified image, [x, y] left to right, y top to bottom
+        :return: distorted point coordinates in the original image
+        """
+        pt_rectified = np.zeros((3, 1), dtype=np.float32)
+        pt_rectified[0] = pt_cropped[0] + self.roi_rectified_int[1]
+        pt_rectified[1] = pt_cropped[1] + self.roi_rectified_int[0]
+        pt_rectified[2] = 1
+        pt_normal = np.matmul(np.linalg.inv(self.K), pt_rectified)
+        rvec, _ = cv2.Rodrigues(self.R_CW)
+        t_CW = np.zeros((1, 3), dtype=np.float32)
+        distorted = cv2.projectPoints(pt_normal, rvec, t_CW, self.K, self.D)
+        pt_distorted = distorted[0][:, 0, :]
+        return pt_distorted
+
+    def distortedCoordinateArrayInRawImage(self, pt_array):
+        """
+
+        :param pt_array: NX2
+        :return:
+        """
+        pt_raw = np.zeros((pt_array.shape[0], 2), dtype=np.float32)
+        for i, pt in enumerate(pt_array):
+            pt_raw[i, :] = self.distortedCoordinatesInRawImage(pt)
+        return pt_raw
+
+    def checkDistortedCoordinatesInRawImage(self, image_all_leds_on):
+        """
+        check if distortedCoordinatesInRawImage works properly
+        :param image_all_leds_on: for visualization
+        :return:
+        """
+        # roi_rectified_int [top left bottom right]
+        pt_cropped = [
+            [0, 0],
+            [self.roi_rectified_int[3] - self.roi_rectified_int[1], 0],
+            [0, self.roi_rectified_int[2] - self.roi_rectified_int[0]],
+            [self.roi_rectified_int[3] - self.roi_rectified_int[1],
+             self.roi_rectified_int[2] - self.roi_rectified_int[0]]]
+
+        pt_raw = self.distortedCoordinateArrayInRawImage(np.array(pt_cropped))
+        drawPoints(pt_raw, image_all_leds_on)
+
+    def findSupportContourSegment(self, pointList, binary_red, circle_distance, angle_tol, side, bi, imageid, outputdir):
+        """
+        find the segments on the convex hull that support the slanted line hypothesis
+        :param pointList:
+        :param binary_red:
+        :param circle_distance:
+        :param angle_tol: max difference between orientations of line segments in one group, in radians.
+        :param side: 0 for left, 1 for right
+        :param bi:block inddex
+        :return: (p2.x - p1.x) / (p2'.y - p1'.y) where p1 p2 are in the rectified image, p1' and p2' in the raw image.
+        """
+        hull = cv2.convexHull(pointList, clockwise=False)
+        if hull.shape[0] < 4:
+            print('Not valid hull found for contour at side {} of band {}.'.format(side, bi))
+            return None, None
+
+        thetalist = []  # turning angles for (0, -1), (1, 0), ..., (n-1, n-2)
+        dxy = hull[0, 0, :] - hull[-1, 0, :]
+        thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
+        for i in range(1, hull.shape[0]):
+            dxy = hull[i, 0, :] - hull[i - 1, 0, :]
+            thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
+
+        # find the theta of most supporting edges and the longest combined length of these edges.
+        # [last theta's index, last theta, accum number of thetas, accum theta, accum length]
+        thetavotes = [[0, thetalist[0][0], 1, thetalist[0][0], thetalist[0][1]]]
+
+        for i in range(1, len(thetalist)):
+            if abs(thetalist[i][0] - thetavotes[-1][1]) > angle_tol:
+                thetavotes.append([i, thetalist[i][0], 1, thetalist[i][0], thetalist[i][1]])
+            else:
+                thetavotes[-1][1] = thetalist[i][0]
+                w = 1 if thetalist[i][1] > circle_distance else 0  # only count long edges
+                thetavotes[-1][2] += w
+                thetavotes[-1][3] += thetalist[i][0]
+                thetavotes[-1][4] += thetalist[i][1]
+
+        crop_h, crop_w = binary_red.shape
+        minlenratio = 0.5  # the combined support edge length should be greater than crop_h * ratio to be considered valid.
+
+        maxlenid = len(thetavotes)
+        maxlen = 0
+
+        maxVoteId = len(thetavotes)
+        maxVoteLen = 0
+        maxVotes = 0
+
+        for i, val in enumerate(thetavotes):
+            if val[2] > maxVotes or (val[2] == maxVotes and val[4] > maxVoteLen):
+                maxVotes = val[2]
+                maxVoteLen = val[4]
+                maxVoteId = i
+            if val[4] > maxlen:
+                maxlen = val[4]
+                maxlenid = i
+
+        drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
+        color_contours = (0, 255, 0)  # green - color for contours
+        color = (0, 0, 255)  # blue - color for convex hull
+        ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
+        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
+        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
+        for i in range(hullint.shape[0]):
+            point = hullint[i, 0, :]
+            cv2.circle(drawing, point, 2, (0, 0, 255))
+        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
+        # if DEBUG:
+        #     winname = "Convex hull of band {} at side {}".format(bi, side)
+        #     cv2.imshow(winname, drawing)
+        #     cv2.waitKey(WAITKEY)
+
+        print('maxlen {:.2f} maxlen votes {}, max votes {} maxvotes len {:.2f}.'.
+              format(maxlen, thetavotes[maxlenid][2], maxVotes, thetavotes[maxVoteId][4]))
+        if maxlen > minlenratio * crop_h and thetavotes[maxlenid][2] >= 2:
+            maxid = maxlenid
+        elif maxVotes >= 2 and thetavotes[maxVoteId][4] > minlenratio * crop_h:
+            maxid = maxVoteId
+        else:
+            print('No valid theta found have more than 1 votes and enough length!')
+            return None, None
+
+        # check that the supporting segments are not too close to border
+        padding = circle_distance * 0.625
+        startpointid = thetavotes[maxid][0] - 1
+        otherpoints = []
+        if startpointid == -1:
+            supportpoints = hull[0:thetavotes[maxid][2], 0, :]
+            supportpoints = np.vstack((hull[-1, 0, :], supportpoints))
+            otherpoints = hull[thetavotes[maxid][2] + 1 : -1, 0, :]
+        else:
+            supportpoints = hull[startpointid:(thetavotes[maxid][0] + thetavotes[maxid][2]), 0, :]
+            otherpoints = np.vstack((hull[0:startpointid, 0, :],
+                                    hull[(thetavotes[maxid][0] + thetavotes[maxid][2] + 1):-1, 0, :]))
+
+        supportcenter = np.mean(supportpoints, 0)
+        if supportcenter[0] < padding or supportcenter[1] < padding or \
+                supportcenter[0] > crop_w - padding or supportcenter[1] > crop_h - padding:
+            if DEBUG:
+                print("Contour at side {} of band {} discarded for "
+                      "its contour supporting center x {:.2f} or y {:.2f} to border < {:.2f}.".format(
+                    side, bi, supportcenter[0], supportcenter[1], padding))
+            return None, None
+
+        theta = thetavotes[maxid][3] / thetavotes[maxid][2]
+        if theta < 0:
+            theta += math.pi
+        thetadeg = theta * 180 / math.pi
+        if thetadeg < 5 or thetadeg > 85:
+            if DEBUG:
+                print("Contour at side {} of band {} discarded for "
+                      "almost vertical minAreaRect of slope {:.2f} deg.".format(
+                    side, bi, thetadeg))
+            return None, None
+
+        orig_pts = self.distortedCoordinateArrayInRawImage(supportpoints)
+        dx = supportpoints[-1, 0] - supportpoints[0, 0]
+        dy = orig_pts[-1, 1] - orig_pts[0, 1]
+        if DEBUG:
+            drawing = drawPoints(supportpoints, drawing, 6, (168, 255, 0), 4)
+
+        # ignore supporting points on the opposite side
+        [vx], [vy], [x0], [y0] = cv2.fitLine(supportpoints, cv2.DIST_L2, 0, 0.01, 0.01)
+        if vx * vy < 0:
+            print('The fitted line should be in the first quadrant and has a positive slope.')
+            return None, None
+        if DEBUG:
+            pt1 = tuple(map(int, (x0 - vx * 1000, y0 - vy * 1000)))
+            pt2 = tuple(map(int, (x0 + vx * 1000, y0 + vy * 1000)))
+            cv2.line(drawing, pt1, pt2, (255, 0, 255), 1, 4)
+            cv2.imshow("Line of supporting points", drawing)
+            cv2.waitKey(WAITKEY)
+
+        numpositives = 0
+        for i in range(otherpoints.shape[0]):
+            pt = otherpoints[i, :]
+            f = vy / vx * (pt[0] - x0) - (pt[1] - y0)
+            if f > 0:
+                numpositives += 1
+        numnegatives = otherpoints.shape[0] - numpositives
+
+        if side == 0 and numpositives < numnegatives:
+            print('Supporting points on the right side of the left contour?: '
+                  'num positive points {} < num negative points {}.'.format(
+                numpositives, numnegatives))
+            return None, None
+        if side == 1 and numpositives > numnegatives:
+            print('Supporting points on the left side of the right contour?:'
+                  'num positive points {} > num negative points {}.'.format(
+                numpositives, numnegatives))
+            return None, None
+
+        print('Contour analysis found theta {:.2f} deg.'.format(thetadeg))
+        filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
+        cv2.imwrite(filename, drawing)
+        return dx / dy, thetavotes[maxid][4]
 
     def compute_line_delay(self, image_rolling_leds, imageid):
         """
@@ -817,7 +903,7 @@ class LineDelayEstimator(object):
         5. the line delay can be computed by d = t_led * tan(theta) / (circle distance along x)
          where theta is the angle between the line and the y axis.
 
-        :param image_rolling_leds: image where the LED columns are rolling on, h x w x 3, used for fitting the slanted line.
+        :param image_rolling_leds: image where LED columns are rolling, h x w x 3, used for fitting the slanted line.
         :param imageid for image_rolling_leds
         :param angle_tol_deg
         :return: line_delay: in the same unit as led_time.
@@ -944,12 +1030,12 @@ class LineDelayEstimator(object):
                 pointList = block.getContour(side)
                 if self.method == 'hull':
                     tol = self.angle_tol_deg * math.pi / 180
-                    thetaCtr, supportlength = findSupportContourSegment(pointList, binary_red,
+                    slope, supportlength = self.findSupportContourSegment(pointList, binary_red,
                                                                         self.circle_distance, tol, side, bi,
                                                                         imageid, self.debug_dir)
-                    if thetaCtr is None:
+                    if slope is None:
                         continue
-                    linedelay = self.led_time * np.tan(np.pi * 0.5 - thetaCtr) / self.circle_xdist
+                    linedelay = self.led_time * slope / self.circle_distance
                     linedelaylist.append(linedelay)
                     metadatalist.append([bi, side, supportlength])
                     refinedlinedelaylist.append(linedelay)
