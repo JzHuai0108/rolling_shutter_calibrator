@@ -3,6 +3,8 @@
 Compare the distance between projected points without lens distortion and
 the distance between projected points with distortion.
 """
+import math
+
 import numpy as np
 import cv2
 
@@ -132,7 +134,46 @@ def checkDistortionOnPointDistance(rvec, tvec):
           "coordinates and the mean distance of distorted neighboring point coordinates {}.".format(meanDelta2))
 
 
+def checkRowGapAtDifferentLocations(pt):
+    """
+    check the line delay at different locations of an image
+    :return:
+    """
+    c = 98.95 # px
+    theta = 19 * math.pi / 180
+
+    D = np.array([[-0.2928656430229429, 0.0, 0.0, 0.0, 0.0]])
+    # D = np.array([[0.0, 0.0, 0.0, 0.0, 0.0]])
+    K = np.array([[637.9504436400819, 0.0, 639.5], [0.0, 637.9504436400819, 479.5], [0.0, 0.0, 1.0]])
+    numpoints = 3
+
+    trianglePoints = np.zeros((1, numpoints, 3), dtype=np.float32)
+    trianglePoints[0, 0, :] = pt
+    trianglePoints[0, 1, :] = [pt[0] - c, pt[1], 1]
+    trianglePoints[0, 2, :] = [pt[0] - c, pt[1] - c * math.tan(theta), 1]
+
+    trianglePointsz1 = np.zeros((1, numpoints, 3), dtype=np.float32)
+    trianglePointsz1[0, :, :] = np.matmul(trianglePoints[0, :, :], np.linalg.inv(K).T)
+
+    rvec = np.array([0, 0, 0], np.float32)
+    tvec = np.array([0, 0, 0], np.float32)
+    distorted = cv2.projectPoints(trianglePointsz1, rvec, tvec, K, D)
+    distortedpts = distorted[0][:, 0, :]
+    rowgap = distortedpts[2, 1] - distortedpts[1, 1]
+    print('distorted {}'.format(distortedpts[0, :]))
+    # print('row gap {}'.format(rowgap))
+
+
+
 def main():
+    # pt = [200, 200, 1]
+    # checkRowGapAtDifferentLocations(pt)
+    pt = [620, 480, 1]
+    checkRowGapAtDifferentLocations(pt)
+    pt = [660, 480, 1]
+    checkRowGapAtDifferentLocations(pt)
+
+
     led_gap = 0.008
     rvec = np.array([0, 0, 0], np.float32)  # rotation vector of R_CW
 

@@ -772,6 +772,19 @@ class LineDelayEstimator(object):
             cv2.imwrite(filename, drawing)
             cv2.destroyAllWindows()
 
+        # Visualize circles in the original image
+        coordinates3d = np.zeros((1, valid_coordinates.shape[0], 3), dtype=np.float32)
+        for i in range(valid_coordinates.shape[0]):
+            coordinates3d[0, i, :2] = valid_coordinates[i, :]
+        rvec, _= cv2.Rodrigues(self.R_CW)
+        distorted = cv2.projectPoints(coordinates3d, rvec, self.t_CW, self.K, self.D)
+        drawing = drawPoints(distorted[0][:, 0, :], image_all_leds_on)
+        if DEBUG:
+            cv2.imshow("Circles on original image", drawing)
+            filename = os.path.join(self.debug_dir, 'circles_image_all_leds_on_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, drawing)
+            cv2.destroyAllWindows()
+
         roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
         print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
 
