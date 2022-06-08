@@ -214,9 +214,6 @@ def drawPoints(pts, img, radius = 2, color = (0, 255, 0), thickness = 1):
     vis = img.copy()
     for pt in pts:
         vis = cv2.circle(vis, (int(pt[0]), int(pt[1])), radius, color, thickness)
-    if DEBUG:
-        cv2.imshow("Projected world points", vis)
-        cv2.waitKey(WAITKEY)
     return vis
 
 
@@ -584,12 +581,12 @@ class LineDelayEstimator(object):
         self.t_CW = None
         self.roi_rectified_int = None # [top left bottom right]
         # distance between circle horizontally in the central area of the raw image where the distortion is small.
-        # It is used to compute the line delay.
+        # It is used to compute the line delay with the legacy minAreaRect method.
         self.circle_xdist = 0
-        # circle distance in pixels in the rectified image. Its value can be much different
-        # from circle_xdist because of the undistortion operation.
+        # circle distance in pixels in the rectified image.
         self.circle_distance = 0
         self.circle_diameter = 0  # circle diameter in pixels in the rectified image.
+        self.raw_image = None  # original image for visualization only
 
     def estimate_projection_params(self, image_all_leds_on, imageid):
         """
@@ -636,59 +633,58 @@ class LineDelayEstimator(object):
 
         self.K, self.D, self.R_CW, self.t_CW = calibrateCamera.calibrate_camera(objp, corners, (self.width, self.height))
 
-        # Visualize circles in the rectified image.
         undistorted_leds = calibrateCamera.undistort(self.K, self.D, self.R_CW, image_all_leds_on)
-        projected = calibrateCamera.projectPoints(valid_coordinates, self.R_CW, self.t_CW, self.K)
-        drawing = drawPoints(projected, undistorted_leds)
 
-        roi_world_coords = kNearestNeighbor.boundingRect(valid_coordinates)
-        pad = 0.4  # The pad is set a bit larger than the radius of a circle considering that the circle distance is 1.
-        lefttop = [roi_world_coords[1] - pad, roi_world_coords[0] - pad]
-        rightbottom = [roi_world_coords[3] + pad, roi_world_coords[2] + pad]
-        extremes = np.array([lefttop, rightbottom])
-        projected = calibrateCamera.projectPoints(extremes, self.R_CW, self.t_CW, self.K)
-        drawing = drawPoints(projected, drawing)
-        if DEBUG:
-            filename = os.path.join(self.debug_dir, 'undisrorted_image_all_leds_on_{}.jpg'.format(imageid))
-            cv2.imwrite(filename, drawing)
-            cv2.destroyAllWindows()
-
-        # Visualize circles in the original image
-        # coordinates3d = np.zeros((1, valid_coordinates.shape[0], 3), dtype=np.float32)
-        # for i in range(valid_coordinates.shape[0]):
-        #     coordinates3d[0, i, :2] = valid_coordinates[i, :]
-        # rvec, _= cv2.Rodrigues(self.R_CW)
-        # distorted = cv2.projectPoints(coordinates3d, rvec, self.t_CW, self.K, self.D)
-        # drawing = drawPoints(distorted[0][:, 0, :], image_all_leds_on)
-        # if DEBUG:
-        #     cv2.imshow("Circles on original image", drawing)
-        #     filename = os.path.join(self.debug_dir, 'circles_image_all_leds_on_{}.jpg'.format(imageid))
-        #     cv2.imwrite(filename, drawing)
-        #     cv2.destroyAllWindows()
-
-        roi_rectified_px = [projected[0, 1], projected[0, 0], projected[1, 1], projected[1, 0]]
-        print("Rectified ROI: top left bottom right {} in pixels".format(roi_rectified_px))
-
-        # get circle distance in pixels in the rectified image
-        circle_dist_x = (roi_rectified_px[2] - roi_rectified_px[0]) / (roi_world_coords[2] - roi_world_coords[0])
-        circle_dist_y = (roi_rectified_px[3] - roi_rectified_px[1]) / (roi_world_coords[3] - roi_world_coords[1])
-        self.roi_rectified_int = [int(roi_rectified_px[0]), int(roi_rectified_px[1]),
-                                  int(roi_rectified_px[2]), int(roi_rectified_px[3])]
-        pad = 5
-        if self.roi_rectified_int[0] < 0:
-            self.roi_rectified_int[0] = pad
-        if self.roi_rectified_int[1] < 0:
-            self.roi_rectified_int[1] = pad
-        if self.roi_rectified_int[2] > self.height:
-            self.roi_rectified_int[2] = self.height - pad
-        if self.roi_rectified_int[3] > self.width:
-            self.roi_rectified_int[3] = self.width - pad
-
-        self.circle_distance = (circle_dist_x + circle_dist_y) * 0.5
+        rectified_centers = self.undistortedCoordinateArray(valid_centers)
+        neighbor_list, distance_list = kNearestNeighbor.nearestNeighbors(rectified_centers, 2, 0.8)
+        all_distances = []
+        for distances in distance_list:
+            all_distances.extend(distances)
+        self.circle_distance = np.median(all_distances)
         # on the LED panel v4, circle distance is 8 mm, circle diamater is 5 mm.
         self.circle_diameter = self.circle_distance * 5 / 8
-        print("Circle distance in the rectified image along x {:.3f} along y {:.3f} mean {:.3f}".
-              format(circle_dist_x, circle_dist_y, self.circle_distance))
+        print("Circle distance in the rectified image {:.3f}.".format(self.circle_distance))
+
+        roi_rectified_coords = kNearestNeighbor.boundingRect(rectified_centers)
+        pad = 0.4 * self.circle_distance
+        lefttop = [roi_rectified_coords[1] - pad, roi_rectified_coords[0] - pad]
+        rightbottom = [roi_rectified_coords[3] + pad, roi_rectified_coords[2] + pad]
+
+        if lefttop[0] < 0:
+            lefttop = 0
+        if lefttop[1] < 0:
+            lefttop[1] = 0
+        if rightbottom[0] >= self.width - 1:
+            rightbottom[0] = self.width - 1
+        if rightbottom[1] >= self.height - 1:
+            rightbottom[1] = self.height - 1
+
+        self.roi_rectified_int = [int(lefttop[1]), int(lefttop[0]),
+                                  int(rightbottom[1]), int(rightbottom[0])]
+        print("Rectified ROI: top left bottom right {} in pixels".format(self.roi_rectified_int))
+
+        # Visualize circles in the rectified image.
+        diagonalextremes = np.array([lefttop, rightbottom])
+        centers_and_extremes = np.vstack((rectified_centers, diagonalextremes))
+        drawing = drawPoints(centers_and_extremes, undistorted_leds)
+        if DEBUG:
+            cv2.imshow("Circles on rectified image", drawing)
+            cv2.waitKey(WAITKEY)
+            filename = os.path.join(self.debug_dir, 'undisrorted_image_all_leds_on_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, drawing)
+
+        # Visualize circles in the original image
+        coordinates3d = np.zeros((1, valid_coordinates.shape[0], 3), dtype=np.float32)
+        for i in range(valid_coordinates.shape[0]):
+            coordinates3d[0, i, :2] = valid_coordinates[i, :]
+        rvec, _= cv2.Rodrigues(self.R_CW)
+        distorted = cv2.projectPoints(coordinates3d, rvec, self.t_CW, self.K, self.D)
+        drawing = drawPoints(distorted[0][:, 0, :], image_all_leds_on)
+        if DEBUG:
+            cv2.imshow("Circles on original image", drawing)
+            cv2.waitKey(WAITKEY)
+            filename = os.path.join(self.debug_dir, 'circles_image_all_leds_on_{}.jpg'.format(imageid))
+            cv2.imwrite(filename, drawing)
 
         self.checkDistortedCoordinatesInRawImage(image_all_leds_on)
 
@@ -720,6 +716,18 @@ class LineDelayEstimator(object):
             pt_raw[i, :] = self.distortedCoordinatesInRawImage(pt)
         return pt_raw
 
+    def undistortedCoordinateArray(self, pt_array):
+        """
+        compute the coordinates of pt in the undistorted image, pt is in the original image
+        :param pt_array: N x 2 numpy array
+        :return: pt_undistorted
+        """
+        pt_undistorted = cv2.undistortPoints(np.expand_dims(pt_array, axis=1), self.K, self.D,
+                                             R = self.R_CW.transpose(), P = self.K)
+        pt_undistorted = pt_undistorted.ravel().reshape(pt_undistorted.shape[0], 2)
+        return pt_undistorted
+
+
     def checkDistortedCoordinatesInRawImage(self, image_all_leds_on):
         """
         check if distortedCoordinatesInRawImage works properly
@@ -736,6 +744,14 @@ class LineDelayEstimator(object):
 
         pt_raw = self.distortedCoordinateArrayInRawImage(np.array(pt_cropped))
         drawPoints(pt_raw, image_all_leds_on)
+
+        pt_undistorted = self.undistortedCoordinateArray(pt_raw)
+        for i in range(4):
+            distx = pt_undistorted[i, 0] - self.roi_rectified_int[1] - pt_cropped[i][0]
+            disty = pt_undistorted[i, 1] - self.roi_rectified_int[0] - pt_cropped[i][1]
+            # print('Loop distx {:.3f} disty {:.3f}'.format(distx, disty))
+            assert (distx < 5e-3 and disty < 5e-3)
+
 
     def findSupportContourSegment(self, pointList, binary_red, circle_distance, angle_tol, side, bi, imageid, outputdir):
         """
@@ -855,7 +871,8 @@ class LineDelayEstimator(object):
         dx = supportpoints[-1, 0] - supportpoints[0, 0]
         dy = orig_pts[-1, 1] - orig_pts[0, 1]
         if DEBUG:
-            drawing = drawPoints(supportpoints, drawing, 6, (168, 255, 0), 4)
+            drawing = drawPoints(supportpoints, drawing, 3, (168, 255, 0), 2)
+            origdrawing = drawPoints(orig_pts, self.raw_image, 3, (168, 255, 0), 2)
 
         # ignore supporting points on the opposite side
         [vx], [vy], [x0], [y0] = cv2.fitLine(supportpoints, cv2.DIST_L2, 0, 0.01, 0.01)
@@ -868,6 +885,9 @@ class LineDelayEstimator(object):
             cv2.line(drawing, pt1, pt2, (255, 0, 255), 1, 4)
             cv2.imshow("Line of supporting points", drawing)
             cv2.waitKey(WAITKEY)
+            # cv2.imshow("Supporting points on original image", origdrawing)
+            # cv2.waitKey(WAITKEY)
+            cv2.destroyAllWindows()
 
         numpositives = 0
         for i in range(otherpoints.shape[0]):
@@ -891,6 +911,8 @@ class LineDelayEstimator(object):
         print('Contour analysis found theta {:.2f} deg.'.format(thetadeg))
         filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
         cv2.imwrite(filename, drawing)
+
+        # Refinement: compute dx dy for all supporting points is unnecessary, note dx / dy == np.median(dx_dy_list)
         return dx / dy, thetavotes[maxid][4]
 
     def compute_line_delay(self, image_rolling_leds, imageid):
@@ -920,8 +942,7 @@ class LineDelayEstimator(object):
         # because cropping does not affect the line delay estimate.
         image = undistorted_rolling_leds[self.roi_rectified_int[0]:self.roi_rectified_int[2],
                                          self.roi_rectified_int[1]:self.roi_rectified_int[3]]
-
-        # image = image_rolling_leds[roi[0]:roi[2], roi[1]:roi[3]]
+        self.raw_image = image_rolling_leds_norm
 
         # Select the red channel, and threshold to get the bright circles.
         if len(image.shape) < 3:

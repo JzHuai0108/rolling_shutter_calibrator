@@ -83,7 +83,7 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1):
         coordinate determination fails.
         Also return distance between circle horizontally in the central area of raw image where the distortion is small.
     """
-    # TODO: maybe 15 deg is also good.
+
     angle_tolerance = 15 * math.pi / 180  # the allowed angle uncertainty in checking if two circles
     # satisfy the horizontal, vertical or diagonal relative positions.
     # dist_tolerance = 10  # the uncertainty allowed in checking if two circles satisfy the expected distance.

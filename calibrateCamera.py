@@ -84,7 +84,7 @@ def undistort(K, D, R_CW, image):
     return undistorted_img
 
 
-def projectPoints(coordinates, R_CW, t_CW, K):
+def projectPointsDeprecated(coordinates, R_CW, t_CW, K):
     """
     project world points to the rectified camera.
     The original camera frame is the frame at which the camera takes the LED panel image.
