@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-import math
+from DataManager import DataManager
 
+import math
 import cv2
 
 
-class VideoManager(object):
+class VideoManager(DataManager):
     def __init__(self, video_filename, rate_multiplier=1.0, vflip=False):
         """
 

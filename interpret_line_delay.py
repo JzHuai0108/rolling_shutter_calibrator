@@ -17,6 +17,7 @@ import calibrateCamera
 import findCircles
 import kNearestNeighbor
 import uniqueSegmentToBlock
+import RosbagManager
 import VideoManager
 
 
@@ -41,11 +42,14 @@ class ArgumentParser(object):
         self.__parser.add_argument(
             '-v',
             '--video',
-            help='Path to the LED panel video')
+            help='Path to the LED panel video or rosbag.')
         self.__parser.add_argument(
             '-von',
             '--video_allon',
-            help='Path to the LED panel video where some frames have all LEDs on')
+            help='Path to the LED panel video or rosbag where some frames have all LEDs on.')
+        self.__parser.add_argument(
+            '--image_topic', default="/cam0/image_raw",
+            help='Image topic in the rosbag (default: %(default)s).')
         self.__parser.add_argument(
             '-l',
             '--led_time',
@@ -1129,6 +1133,13 @@ class ValueAccumulator(object):
         return len(self.valueList)
 
 
+def createDataManager(filename, fpsMultiplier, verticalFlip, imageTopic):
+    if filename.endsWith('.bag'):
+        return RosbagManager.RosbagManager(filename, fpsMultiplier, verticalFlip, imageTopic)
+    else:
+        return VideoManager.VideoManager(filename, fpsMultiplier, verticalFlip)
+
+
 def main():
     global DEBUG
     global WAITKEY
@@ -1142,10 +1153,10 @@ def main():
     if args.video:
         if not args.video_allon:
             args.video_allon = args.video
-        video_manager = VideoManager.VideoManager(args.video_allon, 1.0, args.flip)
+        video_manager = createDataManager(args.video_allon, 1.0, args.flip, args.image_topic)
         if not video_manager.isOpened():
             video_manager.close()
-            print("Failed to open video {}".format(args.video_allon))
+            print("Failed to open image sequence {}".format(args.video_allon))
             return
         if args.frame_all_led_on_id:
             frame_all_led_on_id = args.frame_all_led_on_id
@@ -1154,10 +1165,10 @@ def main():
         found, image_all_led = video_manager.frameAt(frame_all_led_on_id)
         video_manager.close()
 
-        video_manager = VideoManager.VideoManager(args.video, 1.0, args.flip)
+        video_manager = createDataManager(args.video, 1.0, args.flip, args.image_topic)
         if not video_manager.isOpened():
             video_manager.close()
-            print("Failed to open video {}".format(args.video))
+            print("Failed to open image sequence {}".format(args.video))
             return
         if args.frame_rolling_led_id:
             frame_rolling_led_id = args.frame_rolling_led_id
@@ -1207,7 +1218,7 @@ def main():
         stream.write("#minAreaRect 0 or convexHull 1? {} detector MSER 0 or "
                      "SimpleBlobDetector? {}\n".format(args.method, args.blob_detector))
         stream.write('#image id,band,side,line delay(us),refined line delay(us),height(px),elapsed time(sec)\n')
-        video_manager = VideoManager.VideoManager(args.video, 1.0, args.flip)
+        video_manager = createDataManager(args.video, 1.0, args.flip, args.image_topic)
 
         found, image_rolling_led = video_manager.frameAt(frame_rolling_led_id)
         image_count = 0
