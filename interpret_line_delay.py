@@ -299,11 +299,11 @@ class BoundingBoxWidget(object):
                 return
             self.image_coordinates.append((x, y))
             print(
-                'top left bottom right: {} {} {} {}'.format(self.image_coordinates[0][1], self.image_coordinates[0][0],
+                'roi(top left bottom right): {} {} {} {}'.format(self.image_coordinates[0][1], self.image_coordinates[0][0],
                                                             self.image_coordinates[1][1], self.image_coordinates[1][0]))
-            print('x,y,w,h : ({}, {}, {}, {})'.format(self.image_coordinates[0][0], self.image_coordinates[0][1],
-                                                      self.image_coordinates[1][0] - self.image_coordinates[0][0],
-                                                      self.image_coordinates[1][1] - self.image_coordinates[0][1]))
+            # print('x,y,w,h : ({}, {}, {}, {})'.format(self.image_coordinates[0][0], self.image_coordinates[0][1],
+            #                                           self.image_coordinates[1][0] - self.image_coordinates[0][0],
+            #                                           self.image_coordinates[1][1] - self.image_coordinates[0][1]))
 
             # Draw rectangle
             cv2.rectangle(self.clone, self.image_coordinates[0], self.image_coordinates[1], (36, 255, 12), 2)
@@ -702,10 +702,12 @@ class LineDelayEstimator(object):
         pt_rectified[0] = pt_cropped[0] + self.roi_rectified_int[1]
         pt_rectified[1] = pt_cropped[1] + self.roi_rectified_int[0]
         pt_rectified[2] = 1
-        pt_normal = np.matmul(np.linalg.inv(self.K), pt_rectified)
+
+        cv_pt_normal = np.zeros((1, 1, 3), dtype=np.float32)
+        cv_pt_normal[0, :, :] = np.matmul(np.linalg.inv(self.K), pt_rectified).T
         rvec, _ = cv2.Rodrigues(self.R_CW)
-        t_CW = np.zeros((1, 3), dtype=np.float32)
-        distorted = cv2.projectPoints(pt_normal, rvec, t_CW, self.K, self.D)
+        t_CW = np.zeros((3, 1), dtype=np.float32)
+        distorted = cv2.projectPoints(cv_pt_normal, rvec, t_CW, self.K, self.D)
         pt_distorted = distorted[0][:, 0, :]
         return pt_distorted
 
@@ -821,7 +823,7 @@ class LineDelayEstimator(object):
         hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
         for i in range(hullint.shape[0]):
             point = hullint[i, 0, :]
-            cv2.circle(drawing, point, 2, (0, 0, 255))
+            cv2.circle(drawing, tuple(point), 2, (0, 0, 255))
         cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
         # if DEBUG:
         #     winname = "Convex hull of band {} at side {}".format(bi, side)
@@ -1134,7 +1136,7 @@ class ValueAccumulator(object):
 
 
 def createDataManager(filename, fpsMultiplier, verticalFlip, imageTopic):
-    if filename.endsWith('.bag'):
+    if filename.endswith('.bag'):
         return RosbagManager.RosbagManager(filename, fpsMultiplier, verticalFlip, imageTopic)
     else:
         return VideoManager.VideoManager(filename, fpsMultiplier, verticalFlip)
