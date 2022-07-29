@@ -1,13 +1,18 @@
 from DataManager import DataManager
 
 import rosbag
+import math
+
+import cv2
+from cv_bridge import CvBridge
+import numpy as np
 
 
 class RosbagManager(DataManager):
     def __init__(self, filename, rate_multiplier=1.0, vflip=False, topic="/cam0/image_raw"):
         """
 
-        :param video_filename:
+        :param bag_filename:
         :param rate_multiplier:
         :param vflip: vertical flip the frames
         """
@@ -17,13 +22,27 @@ class RosbagManager(DataManager):
 
         # TODO(binliang): implement the below functions referring to
         # https://idorobotics.com/2021/03/08/extracting-ros-bag-files-to-python/
+        rate = 1000 
+        rate *= rate_multiplier
+        self.rate = rate
+        self.interval_ms = int(math.floor(1000 / rate))
+
+        self.bridge = CvBridge()
+        self.topicname  = topic
+        self.image_topic = self.bag.read_messages(topic)
+        self.current_id = 0
+
 
     def play(self):
-        while self.cap.isOpened():
+        while self.isOpened():
             status, frame = self.nextFrame()
             if not status:
                 break
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+            if len(frame.shape)==3:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            else:
+                gray = frame
 
             cv2.imshow('frame', gray)
             if cv2.waitKey(self.interval_ms) & 0xFF == ord('q'):
@@ -31,15 +50,19 @@ class RosbagManager(DataManager):
 
     def frameAt(self, frameId):
         """
-
-        :param frameId: zero based frame index in the video
+        :param frameId: zero based frame index in the bag
         :return: status, frame
         """
-        if frameId > self.finish_id:
-            print('Cannot read frame at {} in the video of frames {}.'.format(frameId, self.finish_id + 1))
+        self.image_topic = self.bag.read_messages(self.topicname)
+        for k, b in enumerate(self.image_topic):
+            if k==frameId:
+                frame  = self.bridge.imgmsg_to_cv2(b.message, b.message.encoding)
+                break
+
+        if frameId > k:
+            print('Cannot read frame at {} in the bag of frames {}.'.format(frameId, k+1))
             return False, None
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, frameId)
-        ret, frame = self.cap.read()
+
         h, w = frame.shape[:2]
         if h > w:
             frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
@@ -54,34 +77,31 @@ class RosbagManager(DataManager):
 
 
     def nextFrame(self):
-        video_frame_id = self.cap.get(cv2.CAP_PROP_POS_FRAMES)
-        if video_frame_id != self.current_id:
-            print("Expected frame id {} and actual one in video {} differ.".
-                  format(self.current_id, video_frame_id))
-            print("Likely reached end of video file. Note finish_id {}".format(
-                self.finish_id))
-            return False, None
+        while True:
+            try:
+                msg = self.image_topic.__next__()  #  msg: topic, message, timestamp
+                # print(1)
+                if not msg:
+                    return False, None 
+                # print(2)
+                frame = self.bridge.imgmsg_to_cv2(msg.message, msg.message.encoding)
+                # print(3)
+                h, w = frame.shape[:2]
+                if h > w:
+                    frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
 
-        # time_frame= cap.get(cv2.CAP_PROP_POS_MSEC)/1000.0
-        # print('currentFrameId {} and timestamp in video {:.9f}'.
-        # format(current_id, time_frame))
-        _, frame = self.cap.read()
-        h, w = frame.shape[:2]
-        if h > w:
-            frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+                if frame is None:
+                    print('Empty frame, break the bag stream')
+                    return False, None
 
-        if frame is None:
-            print('Empty frame, break the video stream')
-            return False, None
+                self.current_id += 1
 
-        self.current_id += 1
-        if self.current_id > self.finish_id:
-            print('Exceeding finish_id %d' % self.finish_id +
-                  ', break the video stream')
-            return False, None
-        if self.flip:
-            frame = cv2.flip(frame, 0)
-        return True, frame
+                if self.flip:
+                    frame = cv2.flip(frame, 0)
+                return True, frame
+
+            except StopIteration:
+                return False, None 
 
     def close(self):
         self.bag.close()
