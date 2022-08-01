@@ -19,9 +19,6 @@ class RosbagManager(DataManager):
         self.bag = rosbag.Bag(filename, "r")
         self.flip = vflip
         self.bagname = filename
-
-        # TODO(binliang): implement the below functions referring to
-        # https://idorobotics.com/2021/03/08/extracting-ros-bag-files-to-python/
         rate = 1000 
         rate *= rate_multiplier
         self.rate = rate
@@ -39,12 +36,7 @@ class RosbagManager(DataManager):
             if not status:
                 break
 
-            if len(frame.shape)==3:
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            else:
-                gray = frame
-
-            cv2.imshow('frame', gray)
+            cv2.imshow('frame', frame)
             if cv2.waitKey(self.interval_ms) & 0xFF == ord('q'):
                 break
 
@@ -56,7 +48,7 @@ class RosbagManager(DataManager):
         self.image_topic = self.bag.read_messages(self.topicname)
         for k, b in enumerate(self.image_topic):
             if k==frameId:
-                frame  = self.bridge.imgmsg_to_cv2(b.message, b.message.encoding)
+                frame = self.convertMessageToMat(b.topic, b.message)
                 break
 
         if frameId > k:
@@ -76,16 +68,75 @@ class RosbagManager(DataManager):
         return self.bag is not None
 
 
+    def convertMessageToMat(self, topic, msg):
+        bridge = CvBridge()
+        try:
+            if msg.format.find("jpeg") != -1:
+                if msg.format.find("8") != -1 and (
+                        msg.format.find("rgb") != -1 or msg.format.find("bgr") != -1 or msg.format.find("bgra") != -1):
+                    np_arr = np.fromstring(msg.data, np.uint8)
+                    cv_image = cv2.imdecode(np_arr, cv2.IMREAD_ANYCOLOR)
+                    return cv_image
+                elif msg.format.find("mono8") != -1:
+                    np_arr = np.fromstring(msg.data, np.uint8)
+                    cv_image = cv2.imdecode(np_arr, cv2.IMREAD_GRAYSCALE)
+                    return cv_image
+                elif msg.format.find("16UC1") != -1:
+                    np_arr = np.fromstring(msg.data, np.uint16)
+                    cv_image = cv2.imdecode(np_arr, cv2.IMREAD_ANYDEPTH)
+                    return cv_image
+                else:
+                    print('unsupported jpeg format:', msg.format, '.', topic)
+                    return None
+            else:
+                print('unsupported format:', msg.format, '.', topic)
+                return None
+
+        # has no attribute 'format'
+        except AttributeError:
+            try:
+                pix_fmt = None
+                if msg.encoding.find("mono8") != -1 or msg.encoding.find("8UC1") != -1:
+                    pix_fmt = "gray"
+                    cv_image = bridge.imgmsg_to_cv2(msg, "bgr8")
+                elif msg.encoding.find("bgra") != -1:
+                    pix_fmt = "bgra"
+                    cv_image = bridge.imgmsg_to_cv2(msg, "bgr8")
+                elif msg.encoding.find("bgr8") != -1:
+                    pix_fmt = "bgr24"
+                    cv_image = bridge.imgmsg_to_cv2(msg, "bgr8")
+                elif msg.encoding.find("bggr8") != -1:
+                    pix_fmt = "bayer_bggr8"
+                    cv_image = bridge.imgmsg_to_cv2(msg, "bayer_bggr8")
+                elif msg.encoding.find("rggb8") != -1:
+                    pix_fmt = "bayer_rggb8"
+                    cv_image = bridge.imgmsg_to_cv2(msg, "bayer_rggb8")
+                elif msg.encoding.find("rgb8") != -1:
+                    pix_fmt = "rgb24"
+                    cv_image = bridge.imgmsg_to_cv2(msg, "bgr8")
+                elif msg.encoding.find("16UC1") != -1:
+                    pix_fmt = "gray16le"
+                    msg.encoding = 'mono16'
+                    cv_image = bridge.imgmsg_to_cv2(msg, "mono16")
+                else:
+                    print('unsupported encoding:', msg.encoding, topic)
+                if pix_fmt:
+                    return cv_image
+
+            except AttributeError:
+                # maybe theora packet
+                # theora not supported
+                print("Could not handle this format. Maybe thoera packet? theora is not supported.")
+                return None
+
+
     def nextFrame(self):
         while True:
             try:
-                msg = self.image_topic.__next__()  #  msg: topic, message, timestamp
-                # print(1)
-                if not msg:
-                    return False, None 
-                # print(2)
-                frame = self.bridge.imgmsg_to_cv2(msg.message, msg.message.encoding)
-                # print(3)
+                bundle = next(self.image_topic)
+                if not bundle:
+                    return False, None
+                frame = self.convertMessageToMat(bundle.topic, bundle.message)
                 h, w = frame.shape[:2]
                 if h > w:
                     frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
@@ -102,6 +153,7 @@ class RosbagManager(DataManager):
 
             except StopIteration:
                 return False, None 
+
 
     def close(self):
         self.bag.close()
