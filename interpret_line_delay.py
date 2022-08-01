@@ -755,8 +755,59 @@ class LineDelayEstimator(object):
         for i in range(4):
             distx = pt_undistorted[i, 0] - self.roi_rectified_int[1] - pt_cropped[i][0]
             disty = pt_undistorted[i, 1] - self.roi_rectified_int[0] - pt_cropped[i][1]
-            # print('Loop distx {:.3f} disty {:.3f}'.format(distx, disty))
-            assert (distx < 5e-3 and disty < 5e-3)
+            assert (abs(distx) < 1e-2 and abs(disty) < 1e-2), 'two approaches difference: distx {:.3f} disty {:.3f}'.format(distx, disty)
+
+    def onSideOfHull(self, hull, leftpointid, rightpointid, side):
+        """
+        check if the line segment on the hull is on the side of the hull, and in the first quadrant.
+        :param hull:
+        :param pl:
+        :param pr:
+        :param side: 0 for left 1 for right
+        :return:
+        """
+        assert leftpointid + 1 == rightpointid
+        linesegment = np.vstack((hull[leftpointid, 0, :], hull[rightpointid, 0, :]))
+        [vx], [vy], [x0], [y0] = cv2.fitLine(linesegment, cv2.DIST_L2, 0, 0.01, 0.01)
+        if vx * vy < 0:
+            print('The RS skew fitted line should be in the first quadrant and has a positive slope.')
+            return False
+        # if DEBUG:
+        #     pt1 = tuple(map(int, (x0 - vx * 1000, y0 - vy * 1000)))
+        #     pt2 = tuple(map(int, (x0 + vx * 1000, y0 + vy * 1000)))
+        #     cv2.line(drawing, pt1, pt2, (255, 0, 255), 1, 4)
+        #     cv2.imshow("Line of supporting points", drawing)
+        #     cv2.waitKey(WAITKEY)
+        #     # cv2.imshow("Supporting points on original image", origdrawing)
+        #     # cv2.waitKey(WAITKEY)
+        #     cv2.destroyAllWindows()
+
+        otherpointids = list(range(hull.shape[0]))
+        if leftpointid == -1:
+            otherpointids.remove(hull.shape[2] - 1)
+        else:
+            otherpointids.remove(leftpointid)
+        otherpointids.remove(rightpointid)
+
+        numpositives = 0
+        for i in otherpointids:
+            pt = hull[i, 0, :]
+            f = vy / vx * (pt[0] - x0) - (pt[1] - y0)
+            if f > 0:
+                numpositives += 1
+        numnegatives = len(otherpointids) - numpositives
+
+        if side == 0 and numpositives < numnegatives:
+            print('Supporting points on the right side of the left contour?: '
+                  'num positive points {} < num negative points {}.'.format(
+                numpositives, numnegatives))
+            return False
+        if side == 1 and numpositives > numnegatives:
+            print('Supporting points on the left side of the right contour?:'
+                  'num positive points {} > num negative points {}.'.format(
+                numpositives, numnegatives))
+            return False
+        return True
 
 
     def findSupportContourSegment(self, pointList, binary_red, circle_distance, angle_tol, side, bi, imageid, outputdir):
@@ -775,29 +826,45 @@ class LineDelayEstimator(object):
             print('Not valid hull found for contour at side {} of band {}.'.format(side, bi))
             return None, None
 
-        thetalist = []  # turning angles for (0, -1), (1, 0), ..., (n-1, n-2)
+        thetalist = []  # turning angles for line segments from point pairs (0, -1), (1, 0), ..., (n-1, n-2)
+        onValidSide = []  # if the line segment is on the valid side of the convex hull as indicated by argument side.
         dxy = hull[0, 0, :] - hull[-1, 0, :]
         thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
+        onValidSide.append(self.onSideOfHull(hull, -1, 0, side))
         for i in range(1, hull.shape[0]):
             dxy = hull[i, 0, :] - hull[i - 1, 0, :]
             thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
+            onValidSide.append(self.onSideOfHull(hull, i-1, i, side))
 
         # find the theta of most supporting edges and the longest combined length of these edges.
-        # [last theta's index, last theta, accum number of thetas, accum theta, accum length]
-        thetavotes = [[0, thetalist[0][0], 1, thetalist[0][0], thetalist[0][1]]]
+        LAST_THETA_INDEX = 0
+        LAST_THETA = 1
+        NUM_THETA = 2
+        ACCUMULATED_THETA = 3
+        ACCUMULATED_SEGMENT_LENGTH = 4
+        # [last theta's index, last theta, weight on theta, accum theta, accum length]
+        weight = 1 if onValidSide[0] else -1
+        thetavotes = [[0, thetalist[0][0], weight, thetalist[0][0], thetalist[0][1]]]
 
         for i in range(1, len(thetalist)):
             if abs(thetalist[i][0] - thetavotes[-1][1]) > angle_tol:
-                thetavotes.append([i, thetalist[i][0], 1, thetalist[i][0], thetalist[i][1]])
+                weight = 1 if onValidSide[i] else -1
+                thetavotes.append([i, thetalist[i][0], weight, thetalist[i][0], thetalist[i][1]])
             else:
-                thetavotes[-1][1] = thetalist[i][0]
-                w = 1 if thetalist[i][1] > circle_distance else 0  # only count long edges
-                thetavotes[-1][2] += w
-                thetavotes[-1][3] += thetalist[i][0]
-                thetavotes[-1][4] += thetalist[i][1]
+                thetavotes[-1][LAST_THETA] = thetalist[i][0]
+                weight = 0
+                if not onValidSide[i]:
+                    weight = -1
+                elif thetalist[i][1] > circle_distance:  # only count long edges
+                    weight = 1
+
+                thetavotes[-1][NUM_THETA] += weight
+                thetavotes[-1][ACCUMULATED_THETA] += thetalist[i][0]
+                thetavotes[-1][ACCUMULATED_SEGMENT_LENGTH] += thetalist[i][1]
 
         crop_h, crop_w = binary_red.shape
-        minlenratio = 0.5  # the combined support edge length should be greater than crop_h * ratio to be considered valid.
+        minlenratio = 0.4  # the combined support edge length should be greater than crop_h * ratio to be considered valid.
+        minlenratio2 = 0.7  # the only support edge length should be greater than crop_h * ratio to be considered valid.
 
         maxlenid = len(thetavotes)
         maxlen = 0
@@ -807,12 +874,12 @@ class LineDelayEstimator(object):
         maxVotes = 0
 
         for i, val in enumerate(thetavotes):
-            if val[2] > maxVotes or (val[2] == maxVotes and val[4] > maxVoteLen):
-                maxVotes = val[2]
-                maxVoteLen = val[4]
+            if val[NUM_THETA] > maxVotes or (val[NUM_THETA] == maxVotes and val[ACCUMULATED_SEGMENT_LENGTH] > maxVoteLen):
+                maxVotes = val[NUM_THETA]
+                maxVoteLen = val[ACCUMULATED_SEGMENT_LENGTH]
                 maxVoteId = i
-            if val[4] > maxlen:
-                maxlen = val[4]
+            if val[ACCUMULATED_SEGMENT_LENGTH] > maxlen:
+                maxlen = val[ACCUMULATED_SEGMENT_LENGTH]
                 maxlenid = i
 
         drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
@@ -830,28 +897,30 @@ class LineDelayEstimator(object):
         #     cv2.imshow(winname, drawing)
         #     cv2.waitKey(WAITKEY)
 
-        print('maxlen {:.2f} maxlen votes {}, max votes {} maxvotes len {:.2f}.'.
-              format(maxlen, thetavotes[maxlenid][2], maxVotes, thetavotes[maxVoteId][4]))
-        if maxlen > minlenratio * crop_h and thetavotes[maxlenid][2] >= 2:
-            maxid = maxlenid
-        elif maxVotes >= 2 and thetavotes[maxVoteId][4] > minlenratio * crop_h:
+        print('maxlen {:.2f} maxlen votes {}; max votes {} maxvotes len {:.2f}.'.
+              format(maxlen, thetavotes[maxlenid][NUM_THETA], maxVotes, thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH]))
+        if (maxVotes >= 2 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio * crop_h) or \
+            (maxVotes >= 1 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio2 * crop_h):
             maxid = maxVoteId
+        elif maxlen > minlenratio2 * crop_h and thetavotes[maxlenid][NUM_THETA] >= 1:
+            maxid = maxlenid
         else:
-            print('No valid theta found have more than 1 votes and enough length!')
+            print('No valid theta found have more than 1 votes and enough length. \n'
+                  'h {}, min len {}, min len 2: {}!'.format(crop_h, crop_h * minlenratio, crop_h * minlenratio2))
             return None, None
 
         # check that the supporting segments are not too close to border
         padding = circle_distance * 0.625
-        startpointid = thetavotes[maxid][0] - 1
+        startpointid = thetavotes[maxid][LAST_THETA_INDEX] - 1
         otherpoints = []
         if startpointid == -1:
-            supportpoints = hull[0:thetavotes[maxid][2], 0, :]
+            supportpoints = hull[0:thetavotes[maxid][NUM_THETA], 0, :]
             supportpoints = np.vstack((hull[-1, 0, :], supportpoints))
-            otherpoints = hull[thetavotes[maxid][2] + 1 : -1, 0, :]
+            otherpoints = hull[thetavotes[maxid][NUM_THETA] + 1 : -1, 0, :]
         else:
-            supportpoints = hull[startpointid:(thetavotes[maxid][0] + thetavotes[maxid][2]), 0, :]
+            supportpoints = hull[startpointid:(thetavotes[maxid][LAST_THETA_INDEX] + thetavotes[maxid][NUM_THETA]), 0, :]
             otherpoints = np.vstack((hull[0:startpointid, 0, :],
-                                    hull[(thetavotes[maxid][0] + thetavotes[maxid][2] + 1):-1, 0, :]))
+                                    hull[(thetavotes[maxid][LAST_THETA_INDEX] + thetavotes[maxid][NUM_THETA] + 1):-1, 0, :]))
 
         supportcenter = np.mean(supportpoints, 0)
         if supportcenter[0] < padding or supportcenter[1] < padding or \
@@ -862,7 +931,7 @@ class LineDelayEstimator(object):
                     side, bi, supportcenter[0], supportcenter[1], padding))
             return None, None
 
-        theta = thetavotes[maxid][3] / thetavotes[maxid][2]
+        theta = thetavotes[maxid][ACCUMULATED_THETA] / thetavotes[maxid][NUM_THETA]
         if theta < 0:
             theta += math.pi
         thetadeg = theta * 180 / math.pi
@@ -880,46 +949,12 @@ class LineDelayEstimator(object):
             drawing = drawPoints(supportpoints, drawing, 3, (168, 255, 0), 2)
             origdrawing = drawPoints(orig_pts, self.raw_image, 3, (168, 255, 0), 2)
 
-        # ignore supporting points on the opposite side
-        [vx], [vy], [x0], [y0] = cv2.fitLine(supportpoints, cv2.DIST_L2, 0, 0.01, 0.01)
-        if vx * vy < 0:
-            print('The fitted line should be in the first quadrant and has a positive slope.')
-            return None, None
-        if DEBUG:
-            pt1 = tuple(map(int, (x0 - vx * 1000, y0 - vy * 1000)))
-            pt2 = tuple(map(int, (x0 + vx * 1000, y0 + vy * 1000)))
-            cv2.line(drawing, pt1, pt2, (255, 0, 255), 1, 4)
-            cv2.imshow("Line of supporting points", drawing)
-            cv2.waitKey(WAITKEY)
-            # cv2.imshow("Supporting points on original image", origdrawing)
-            # cv2.waitKey(WAITKEY)
-            cv2.destroyAllWindows()
-
-        numpositives = 0
-        for i in range(otherpoints.shape[0]):
-            pt = otherpoints[i, :]
-            f = vy / vx * (pt[0] - x0) - (pt[1] - y0)
-            if f > 0:
-                numpositives += 1
-        numnegatives = otherpoints.shape[0] - numpositives
-
-        if side == 0 and numpositives < numnegatives:
-            print('Supporting points on the right side of the left contour?: '
-                  'num positive points {} < num negative points {}.'.format(
-                numpositives, numnegatives))
-            return None, None
-        if side == 1 and numpositives > numnegatives:
-            print('Supporting points on the left side of the right contour?:'
-                  'num positive points {} > num negative points {}.'.format(
-                numpositives, numnegatives))
-            return None, None
-
         print('Contour analysis found theta {:.2f} deg.'.format(thetadeg))
         filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
         cv2.imwrite(filename, drawing)
 
         # Refinement: compute dx dy for all supporting points is unnecessary, note dx / dy == np.median(dx_dy_list)
-        return dx / dy, thetavotes[maxid][4]
+        return dx / dy, thetavotes[maxid][ACCUMULATED_SEGMENT_LENGTH]
 
     def compute_line_delay(self, image_rolling_leds, imageid):
         """
