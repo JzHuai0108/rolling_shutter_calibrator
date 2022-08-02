@@ -50,18 +50,9 @@ def suppress(fs, x):
 
 
 def draw_circles(img, sfs, winname):
-    circle_img = img.copy()
-    d_red = (65, 55, 150)
-    l_red = (200, 200, 250)
-    for f in sfs:
-        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), d_red, 2, cv2.LINE_AA)
-        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), l_red, 1, cv2.LINE_AA)
-
-    h, w = img.shape[:2]
-    vis = np.zeros((h, w * 2 + 5), np.uint8)
-    vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
-    vis[:h, :w] = img
-    vis[:h, w + 5:w * 2 + 5] = circle_img
+    blank = np.zeros((1, 1))
+    circle_img = cv2.drawKeypoints(img, sfs, blank, (0, 0, 255),
+                                   cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
 
     filename = '{}.jpg'.format(winname)
     cv2.imwrite(filename, circle_img)

@@ -30,4 +30,4 @@ def testRollingShutterSkew():
             centers[index, 1] = c.pt[1]
         circleDist = expectedCircleDist[image_index]
         coordinates, _ = kNearestNeighbor.assignCoordinatesToPoints(centers, circleDist)
-        kNearestNeighbor.drawCoordinates(circles, coordinates, img)
+        kNearestNeighbor.drawCoordinates(circles, coordinates, img, -1)

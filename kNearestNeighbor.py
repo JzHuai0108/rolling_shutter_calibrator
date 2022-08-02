@@ -272,7 +272,7 @@ def boundingRect(coordinates):
     return [top, left, bottom, right]
 
 
-def drawCoordinates(circles, coordinates, img):
+def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True):
     """
     draw coordinates of circles on the image, (x, y), x for column, y for row.
     :param circles:
@@ -280,25 +280,25 @@ def drawCoordinates(circles, coordinates, img):
     :param img:
     :return:
     """
-    circle_img = img.copy()
-    d_red = (65, 55, 150)
-    l_red = (200, 200, 250)
     font = cv2.FONT_HERSHEY_SIMPLEX
-    fontScale = 0.5
+    fontScale = 0.35
     thickness = 1
+    blank = np.zeros((1, 1))
+    circle_img = cv2.drawKeypoints(img, circles, blank, (0, 0, 255),
+                                   cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
     for index, f in enumerate(circles):
-        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), d_red, 2, cv2.LINE_AA)
-        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), l_red, 1, cv2.LINE_AA)
-        cv2.putText(circle_img, '{:.0f},{:.0f}'.format(coordinates[index, 0], coordinates[index, 1]),
-                    (int(f.pt[0]), int(f.pt[1])), font, fontScale, (0, 255, 0), thickness, cv2.LINE_AA)
+        cv2.putText(circle_img, '({:.0f},{:.0f})'.format(coordinates[index, 0], coordinates[index, 1]),
+                    (int(f.pt[0] - 15), int(f.pt[1] + 20)), font, fontScale, (0, 255, 0), thickness, cv2.LINE_AA)
 
-    h, w = img.shape[:2]
-    vis = np.zeros((h, w * 2 + 5), np.uint8)
-    vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
-    vis[:h, :w] = img
-    vis[:h, w + 5:w * 2 + 5] = circle_img
+    if DEBUG:
+        h, w = img.shape[:2]
+        vis = np.zeros((h, w * 2 + 5), np.uint8)
+        vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
+        vis[:h, :w] = img
+        vis[:h, w + 5:w * 2 + 5] = circle_img
+        winname = "Circle center coordinates"
+        filename = "{}.jpg".format(winname)
+        cv2.imwrite(filename, circle_img)
 
-    cv2.imshow("image", vis)
-    # cv2.imwrite("coordinates.jpg", circle_img)
-    cv2.waitKey()
-    cv2.destroyAllWindows()
+        cv2.imshow(winname, circle_img)
+        cv2.waitKey(waitMillisec)

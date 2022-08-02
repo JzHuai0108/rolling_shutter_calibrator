@@ -143,40 +143,6 @@ class ArgumentParser(object):
         return self.__parser.parse_args()
 
 
-def drawCoordinates(circles, coordinates, img):
-    """
-    draw coordinates of circles on the image, (x, y), x for column, y for row.
-    :param circles:
-    :param coordinates:
-    :param img:
-    :return:
-    """
-    circle_img = img.copy()
-    d_red = (65, 55, 150)
-    l_red = (200, 200, 250)
-    font = cv2.FONT_HERSHEY_SIMPLEX
-    fontScale = 0.35
-    thickness = 1
-    for index, f in enumerate(circles):
-        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), d_red, 2, cv2.LINE_AA)
-        cv2.circle(circle_img, (int(f.pt[0]), int(f.pt[1])), int(f.size / 2), l_red, 1, cv2.LINE_AA)
-        cv2.putText(circle_img, '({:.0f},{:.0f})'.format(coordinates[index, 0], coordinates[index, 1]),
-                    (int(f.pt[0] - 15), int(f.pt[1] + 20)), font, fontScale, (0, 255, 0), thickness, cv2.LINE_AA)
-
-    if DEBUG:
-        h, w = img.shape[:2]
-        vis = np.zeros((h, w * 2 + 5), np.uint8)
-        vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
-        vis[:h, :w] = img
-        vis[:h, w + 5:w * 2 + 5] = circle_img
-        winname = "Circle center coordinates"
-        filename = "{}.jpg".format(winname)
-        cv2.imwrite(filename, circle_img)
-
-        cv2.imshow(winname, circle_img)
-        cv2.waitKey(WAITKEY)
-
-
 def drawline_cv(coef, img, yrange):
     """
     draw a line x = a * y + b with opencv, x is from left to right, y is from top to bottom.
@@ -196,15 +162,31 @@ def drawline_cv(coef, img, yrange):
             x_pre = x_fit[index]
         else:
             if x_pre < float(width) and x_fit[index] < float(width):
-                start_point = (int(x_pre), int(y_pre))
-                end_point = (int(x_fit[index]), int(yi))
+                start_point = (int(round(x_pre)), int(round(y_pre)))
+                end_point = (int(round(x_fit[index])), int(round(yi)))
                 cv2.line(image, start_point, end_point, (0, 255, 0), 1, 4)
             y_pre = yi
             x_pre = x_fit[index]
     return image
 
 
-def drawPoints(pts, img, radius = 2, color = (0, 255, 0), thickness = 1):
+def drawPoints(pts, img, radius=2, color=(0, 255, 0)):
+    """
+    :param pts: NX2 numpy array, each x, y, x from left to right, y top to bottom.
+    :param radius circle radius
+    :param color BGR
+    :param img:
+    :return: vis: img with circles on
+    """
+    keypoints = []
+    for pt in pts:
+        keypoints.append(cv2.KeyPoint(pt[0], pt[1], radius * 2))
+    blank = np.zeros((1, 1))
+    vis = cv2.drawKeypoints(img, keypoints, blank, color, cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+    return vis
+
+
+def drawThickPoints(pts, img, radius=2, color=(0, 255, 0), thickness=1):
     """
 
     :param pts: NX2 numpy array, each x, y, x from left to right, y top to bottom.
@@ -217,7 +199,7 @@ def drawPoints(pts, img, radius = 2, color = (0, 255, 0), thickness = 1):
 
     vis = img.copy()
     for pt in pts:
-        vis = cv2.circle(vis, (int(pt[0]), int(pt[1])), radius, color, thickness)
+        vis = cv2.circle(vis, (int(round(pt[0])), int(round(pt[1]))), radius, color, thickness)
     return vis
 
 
@@ -559,6 +541,83 @@ def removeCirclesPerDistance(circles):
     return keep_circles
 
 
+def hullToKeypoints(hull, radius):
+    """
+
+    :param hull: NX1X2
+    :param radius: radius of the output keypoint
+    :return: keypoints on the hull
+    """
+    keypoints = []
+    for i in range(hull.shape[0]):
+        keypoints.append(cv2.KeyPoint(hull[i, 0, 0], hull[i, 0, 1], radius * 2))
+    return keypoints
+
+
+def hullToIntegerContour(hull):
+    """
+
+    :param hull: NX1X2
+    :return:
+    """
+    print('hull shape {}'.format(hull.shape))
+    contourPoints = np.zeros(hull.shape, dtype=np.int32)
+    for i in range(hull.shape[0]):
+        contourPoints[i, 0, 0] = int(round(hull[i, 0, 0]))
+        contourPoints[i, 0, 1] = int(round(hull[i, 0, 1]))
+    return contourPoints
+
+
+def onSideOfHull(hull, leftpointid, rightpointid, side):
+    """
+    check if the line segment on the hull is on the side of the hull, and in the first quadrant.
+    :param hull:
+    :param pl:
+    :param pr:
+    :param side: 0 for left 1 for right
+    :return:
+    """
+    assert leftpointid + 1 == rightpointid
+    linesegment = np.vstack((hull[leftpointid, 0, :], hull[rightpointid, 0, :]))
+    [vx], [vy], [x0], [y0] = cv2.fitLine(linesegment, cv2.DIST_L2, 0, 0.01, 0.01)
+    if vx * vy < 0:
+        # print('The RS skew fitted line should be in the first quadrant and has a positive slope.')
+        return False
+    # if DEBUG:
+    #     pt1 = tuple(int(round(x0 - vx * 1000)), int(round(y0 - vy * 1000)))
+    #     pt2 = tuple(int(round(x0 + vx * 1000)), int(round(y0 + vy * 1000)))
+    #     cv2.line(drawing, pt1, pt2, (255, 0, 255), 1, 4)
+    #     cv2.imshow("Line of supporting points", drawing)
+    #     cv2.waitKey(WAITKEY)
+
+    otherpointids = list(range(hull.shape[0]))
+    if leftpointid == -1:
+        otherpointids.remove(hull.shape[2] - 1)
+    else:
+        otherpointids.remove(leftpointid)
+    otherpointids.remove(rightpointid)
+
+    numpositives = 0
+    for i in otherpointids:
+        pt = hull[i, 0, :]
+        f = vy / vx * (pt[0] - x0) - (pt[1] - y0)
+        if f > 0:
+            numpositives += 1
+    numnegatives = len(otherpointids) - numpositives
+
+    if side == 0 and numpositives < numnegatives:
+        print('Supporting points on the right side of the left contour?: '
+              'num positive points {} < num negative points {}.'.format(
+            numpositives, numnegatives))
+        return False
+    if side == 1 and numpositives > numnegatives:
+        print('Supporting points on the left side of the right contour?:'
+              'num positive points {} > num negative points {}.'.format(
+            numpositives, numnegatives))
+        return False
+    return True
+
+
 class LineDelayEstimator(object):
     def __init__(self, led_time, roi, method, blob_detector, angle_tol_deg, manual_thresh=None, debug_dir=''):
         """
@@ -625,7 +684,7 @@ class LineDelayEstimator(object):
             centers[index, 0] = c.pt[0]
             centers[index, 1] = c.pt[1]
         coordinates, self.circle_xdist = kNearestNeighbor.assignCoordinatesToPoints(centers, -1)
-        drawCoordinates(circles, coordinates, image_all_leds_on)
+        kNearestNeighbor.drawCoordinates(circles, coordinates, image_all_leds_on, WAITKEY, DEBUG)
 
         valid_coordinates, valid_centers = kNearestNeighbor.keepValidCoordinates(coordinates, centers)
         numValidPoints = valid_centers.shape[0]
@@ -757,58 +816,6 @@ class LineDelayEstimator(object):
             disty = pt_undistorted[i, 1] - self.roi_rectified_int[0] - pt_cropped[i][1]
             assert (abs(distx) < 1e-2 and abs(disty) < 1e-2), 'two approaches difference: distx {:.3f} disty {:.3f}'.format(distx, disty)
 
-    def onSideOfHull(self, hull, leftpointid, rightpointid, side):
-        """
-        check if the line segment on the hull is on the side of the hull, and in the first quadrant.
-        :param hull:
-        :param pl:
-        :param pr:
-        :param side: 0 for left 1 for right
-        :return:
-        """
-        assert leftpointid + 1 == rightpointid
-        linesegment = np.vstack((hull[leftpointid, 0, :], hull[rightpointid, 0, :]))
-        [vx], [vy], [x0], [y0] = cv2.fitLine(linesegment, cv2.DIST_L2, 0, 0.01, 0.01)
-        if vx * vy < 0:
-            print('The RS skew fitted line should be in the first quadrant and has a positive slope.')
-            return False
-        # if DEBUG:
-        #     pt1 = tuple(map(int, (x0 - vx * 1000, y0 - vy * 1000)))
-        #     pt2 = tuple(map(int, (x0 + vx * 1000, y0 + vy * 1000)))
-        #     cv2.line(drawing, pt1, pt2, (255, 0, 255), 1, 4)
-        #     cv2.imshow("Line of supporting points", drawing)
-        #     cv2.waitKey(WAITKEY)
-        #     # cv2.imshow("Supporting points on original image", origdrawing)
-        #     # cv2.waitKey(WAITKEY)
-        #     cv2.destroyAllWindows()
-
-        otherpointids = list(range(hull.shape[0]))
-        if leftpointid == -1:
-            otherpointids.remove(hull.shape[2] - 1)
-        else:
-            otherpointids.remove(leftpointid)
-        otherpointids.remove(rightpointid)
-
-        numpositives = 0
-        for i in otherpointids:
-            pt = hull[i, 0, :]
-            f = vy / vx * (pt[0] - x0) - (pt[1] - y0)
-            if f > 0:
-                numpositives += 1
-        numnegatives = len(otherpointids) - numpositives
-
-        if side == 0 and numpositives < numnegatives:
-            print('Supporting points on the right side of the left contour?: '
-                  'num positive points {} < num negative points {}.'.format(
-                numpositives, numnegatives))
-            return False
-        if side == 1 and numpositives > numnegatives:
-            print('Supporting points on the left side of the right contour?:'
-                  'num positive points {} > num negative points {}.'.format(
-                numpositives, numnegatives))
-            return False
-        return True
-
 
     def findSupportContourSegment(self, pointList, binary_red, circle_distance, angle_tol, side, bi, imageid, outputdir):
         """
@@ -830,11 +837,11 @@ class LineDelayEstimator(object):
         onValidSide = []  # if the line segment is on the valid side of the convex hull as indicated by argument side.
         dxy = hull[0, 0, :] - hull[-1, 0, :]
         thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
-        onValidSide.append(self.onSideOfHull(hull, -1, 0, side))
+        onValidSide.append(onSideOfHull(hull, -1, 0, side))
         for i in range(1, hull.shape[0]):
             dxy = hull[i, 0, :] - hull[i - 1, 0, :]
             thetalist.append([math.atan2(dxy[1], dxy[0]), np.linalg.norm(dxy)])
-            onValidSide.append(self.onSideOfHull(hull, i-1, i, side))
+            onValidSide.append(onSideOfHull(hull, i-1, i, side))
 
         # find the theta of most supporting edges and the longest combined length of these edges.
         LAST_THETA_INDEX = 0
@@ -887,40 +894,42 @@ class LineDelayEstimator(object):
         color = (0, 0, 255)  # blue - color for convex hull
         ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
         cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
-        hullint = np.array(hull).reshape((-1, 1, 2)).astype(np.int32)
-        for i in range(hullint.shape[0]):
-            point = hullint[i, 0, :]
-            cv2.circle(drawing, tuple(point), 2, (0, 0, 255))
-        cv2.drawContours(drawing, [hullint], 0, color, 1, 8)
+
+        keypoints = hullToKeypoints(hull, 2)
+        hullContour = hullToIntegerContour(hull)
+        blank = np.zeros((1, 1))
+        drawing = cv2.drawKeypoints(drawing, keypoints, blank, (0, 0, 255), cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
+
+        cv2.drawContours(drawing, [hullContour], 0, color, 1, 8)
         # if DEBUG:
         #     winname = "Convex hull of band {} at side {}".format(bi, side)
         #     cv2.imshow(winname, drawing)
         #     cv2.waitKey(WAITKEY)
 
-        print('maxlen {:.2f} maxlen votes {}; max votes {} maxvotes len {:.2f}.'.
-              format(maxlen, thetavotes[maxlenid][NUM_THETA], maxVotes, thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH]))
         if (maxVotes >= 2 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio * crop_h) or \
             (maxVotes >= 1 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio2 * crop_h):
             maxid = maxVoteId
         elif maxlen > minlenratio2 * crop_h and thetavotes[maxlenid][NUM_THETA] >= 1:
             maxid = maxlenid
         else:
-            print('No valid theta found have more than 1 votes and enough length. \n'
-                  'h {}, min len {}, min len 2: {}!'.format(crop_h, crop_h * minlenratio, crop_h * minlenratio2))
+            print('block {} side {}: No valid theta found have more than 1 votes and enough length.'.format(bi, side))
+            print('max len of a segment group {:.2f}, votes on the segment group {}; '
+                  'max votes on a segment group {}, combined length of the segment group {:.2f}.'.
+                  format(maxlen, thetavotes[maxlenid][NUM_THETA], maxVotes,
+                         thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH]))
+            print('height of the cropped rectified image {}. Min required length {} for a segment group '
+                  'of multiple votes, min required length for a segment of one vote: {}.\n'.format(
+                crop_h, crop_h * minlenratio, crop_h * minlenratio2))
             return None, None
 
         # check that the supporting segments are not too close to border
         padding = circle_distance * 0.625
         startpointid = thetavotes[maxid][LAST_THETA_INDEX] - 1
-        otherpoints = []
         if startpointid == -1:
             supportpoints = hull[0:thetavotes[maxid][NUM_THETA], 0, :]
             supportpoints = np.vstack((hull[-1, 0, :], supportpoints))
-            otherpoints = hull[thetavotes[maxid][NUM_THETA] + 1 : -1, 0, :]
         else:
             supportpoints = hull[startpointid:(thetavotes[maxid][LAST_THETA_INDEX] + thetavotes[maxid][NUM_THETA]), 0, :]
-            otherpoints = np.vstack((hull[0:startpointid, 0, :],
-                                    hull[(thetavotes[maxid][LAST_THETA_INDEX] + thetavotes[maxid][NUM_THETA] + 1):-1, 0, :]))
 
         supportcenter = np.mean(supportpoints, 0)
         if supportcenter[0] < padding or supportcenter[1] < padding or \
@@ -946,10 +955,13 @@ class LineDelayEstimator(object):
         dx = supportpoints[-1, 0] - supportpoints[0, 0]
         dy = orig_pts[-1, 1] - orig_pts[0, 1]
         if DEBUG:
-            drawing = drawPoints(supportpoints, drawing, 3, (168, 255, 0), 2)
-            origdrawing = drawPoints(orig_pts, self.raw_image, 3, (168, 255, 0), 2)
+            drawing = drawThickPoints(supportpoints, drawing, 3, (255, 150, 0), 2)
+            origdrawing = drawThickPoints(orig_pts, self.raw_image, 3, (255, 150, 0), 2)
+            winname = "Convex hull of band {} at side {}".format(bi, side)
+            cv2.imshow(winname, drawing)
+            cv2.waitKey(WAITKEY)
 
-        print('Contour analysis found theta {:.2f} deg.'.format(thetadeg))
+        print('Block {} at side {}: Contour analysis found theta {:.2f} deg.\n'.format(bi, side, thetadeg))
         filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
         cv2.imwrite(filename, drawing)
 

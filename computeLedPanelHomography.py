@@ -131,7 +131,7 @@ def computeLedPanelHomography(video, circle_dist=45, num_accumulated_images = 7)
             centers[index, 0] = c.pt[0]
             centers[index, 1] = c.pt[1]
         coordinates, circleCenterDist = kNearestNeighbor.assignCoordinatesToPoints(centers, circle_dist)
-        # kNearestNeighbor.drawCoordinates(accumulated_circles, coordinates, img)
+        # kNearestNeighbor.drawCoordinates(accumulated_circles, coordinates, img, -1)
 
     # filter circles by size percentile,
     radius_list = [circle.size for circle in accumulated_circles]
@@ -164,8 +164,7 @@ def computeLedPanelHomography(video, circle_dist=45, num_accumulated_images = 7)
         format(len(circles_for_homography), circle_count)
     print("Chosen #circles {}".format(len(circles_for_homography)))
 
-    # draw filtered circles
-    kNearestNeighbor.drawCoordinates(circles_for_homography, coordinates_for_homography, draw_img)
+    kNearestNeighbor.drawCoordinates(circles_for_homography, coordinates_for_homography, draw_img, -1)
 
     min_coordinates = np.amin(coordinates_for_homography, axis=0)
     coord_shift = min_coordinates
