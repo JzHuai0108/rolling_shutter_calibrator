@@ -101,10 +101,7 @@ class ArgumentParser(object):
                   'specified directory.  Otherwise, the system\'s default '
                   'location for temporary folders is used.  --debug must '
                   'be specified along with this argument.'))
-        self.__parser.add_argument(
-            '--outputfile',
-            default='rscam-calib-led.log',
-            help='write rolling shutter parameters to this file (default: %(default)s).')
+
         self.__parser.add_argument(
             '--roi',
             nargs=4,
@@ -201,6 +198,14 @@ def drawThickPoints(pts, img, radius=2, color=(0, 255, 0), thickness=1):
     for pt in pts:
         vis = cv2.circle(vis, (int(round(pt[0])), int(round(pt[1]))), radius, color, thickness)
     return vis
+
+
+def int32Points(pts):
+    pts_int32 = np.zeros(pts.shape, dtype=np.int32)
+    for i, pt in enumerate(pts):
+        pts_int32[i, 0] = int(round(pt[0]))
+        pts_int32[i, 1] = int(round(pt[1]))
+    return pts_int32
 
 
 def cost_at_boundary(coef, grey_img, halfbandlen, minbandlen, leftcontour):
@@ -560,7 +565,6 @@ def hullToIntegerContour(hull):
     :param hull: NX1X2
     :return:
     """
-    print('hull shape {}'.format(hull.shape))
     contourPoints = np.zeros(hull.shape, dtype=np.int32)
     for i in range(hull.shape[0]):
         contourPoints[i, 0, 0] = int(round(hull[i, 0, 0]))
@@ -669,12 +673,13 @@ class LineDelayEstimator(object):
         # 1.detect circles on the LED panel
         intensity_thresh = 127
         circles = findCircles.find_circles(image_all_leds_on, self.roi, self.blob_detector,
-                                           intensity_thresh=intensity_thresh, draw_result=DEBUG)
+                                           intensity_thresh=intensity_thresh,
+                                           draw_result=DEBUG, outputdir=self.debug_dir)
         circles = removeCirclesPerDistance(circles)
         if DEBUG:
-            filename = os.path.join(self.debug_dir, 'image_all_leds_on_{}.jpg'.format(imageid))
-            cv2.imwrite(filename, image_all_leds_on)
-            findCircles.draw_circles(image_all_leds_on, circles, "Detected circles after non maximum suppression")
+            winname = "Detected circles after non maximum suppression"
+            findCircles.draw_circles(image_all_leds_on, circles,
+                                     winname, self.roi, self.debug_dir)
         cv2.destroyAllWindows()
 
         numPoints = len(circles)
@@ -684,7 +689,7 @@ class LineDelayEstimator(object):
             centers[index, 0] = c.pt[0]
             centers[index, 1] = c.pt[1]
         coordinates, self.circle_xdist = kNearestNeighbor.assignCoordinatesToPoints(centers, -1)
-        kNearestNeighbor.drawCoordinates(circles, coordinates, image_all_leds_on, WAITKEY, DEBUG)
+        kNearestNeighbor.drawCoordinates(circles, coordinates, image_all_leds_on, WAITKEY, DEBUG, self.roi, self.debug_dir)
 
         valid_coordinates, valid_centers = kNearestNeighbor.keepValidCoordinates(coordinates, centers)
         numValidPoints = valid_centers.shape[0]
@@ -722,8 +727,8 @@ class LineDelayEstimator(object):
         if rightbottom[1] >= self.height - 1:
             rightbottom[1] = self.height - 1
 
-        self.roi_rectified_int = [int(lefttop[1]), int(lefttop[0]),
-                                  int(rightbottom[1]), int(rightbottom[0])]
+        self.roi_rectified_int = [int(round(lefttop[1])), int(round(lefttop[0])),
+                                  int(round(rightbottom[1])), int(round(rightbottom[0]))]
         print("Rectified ROI: top left bottom right {} in pixels".format(self.roi_rectified_int))
 
         # Visualize circles in the rectified image.
@@ -733,8 +738,13 @@ class LineDelayEstimator(object):
         if DEBUG:
             cv2.imshow("Circles on rectified image", drawing)
             cv2.waitKey(WAITKEY)
-            filename = os.path.join(self.debug_dir, 'undisrorted_image_all_leds_on_{}.jpg'.format(imageid))
+            filename = os.path.join(self.debug_dir, 'undistorted_image_all_leds_on_{}.jpg'.format(imageid))
             cv2.imwrite(filename, drawing)
+            # also save the cropped undistorted image all leds on.
+            outputimagename = os.path.join(self.debug_dir, "cropped undistorted all led on.jpg")
+            cropped_undistorted_all_leds = undistorted_leds[self.roi_rectified_int[0]:self.roi_rectified_int[2],
+                                                            self.roi_rectified_int[1]:self.roi_rectified_int[3]]
+            cv2.imwrite(outputimagename, cropped_undistorted_all_leds)
 
         # Visualize circles in the original image
         coordinates3d = np.zeros((1, valid_coordinates.shape[0], 3), dtype=np.float32)
@@ -814,7 +824,8 @@ class LineDelayEstimator(object):
         for i in range(4):
             distx = pt_undistorted[i, 0] - self.roi_rectified_int[1] - pt_cropped[i][0]
             disty = pt_undistorted[i, 1] - self.roi_rectified_int[0] - pt_cropped[i][1]
-            assert (abs(distx) < 1e-2 and abs(disty) < 1e-2), 'two approaches difference: distx {:.3f} disty {:.3f}'.format(distx, disty)
+            assert (abs(distx) < 1 and abs(disty) < 1), 'Differences of undistorted point coordinates ' \
+                                                        'by two approaches: x {:.3f} y {:.3f}'.format(distx, disty)
 
 
     def findSupportContourSegment(self, pointList, binary_red, circle_distance, angle_tol, side, bi, imageid, outputdir):
@@ -828,9 +839,17 @@ class LineDelayEstimator(object):
         :param bi:block inddex
         :return: (p2.x - p1.x) / (p2'.y - p1'.y) where p1 p2 are in the rectified image, p1' and p2' in the raw image.
         """
+        crop_h, crop_w = binary_red.shape
+        minlenratio = 0.4
+        minlenratio2 = 0.7
+        print('\nWorking on contour of block {} at side {}.'.format(bi, side))
+        print('Height of the cropped rectified image {}. Min required length {} for a segment group '
+              'of multiple votes, min required length for a segment of one vote: {}.'.format(
+            crop_h, crop_h * minlenratio, crop_h * minlenratio2))
+
         hull = cv2.convexHull(pointList, clockwise=False)
         if hull.shape[0] < 4:
-            print('Not valid hull found for contour at side {} of band {}.'.format(side, bi))
+            print('No valid hull found for the contour.')
             return None, None
 
         thetalist = []  # turning angles for line segments from point pairs (0, -1), (1, 0), ..., (n-1, n-2)
@@ -869,10 +888,6 @@ class LineDelayEstimator(object):
                 thetavotes[-1][ACCUMULATED_THETA] += thetalist[i][0]
                 thetavotes[-1][ACCUMULATED_SEGMENT_LENGTH] += thetalist[i][1]
 
-        crop_h, crop_w = binary_red.shape
-        minlenratio = 0.4  # the combined support edge length should be greater than crop_h * ratio to be considered valid.
-        minlenratio2 = 0.7  # the only support edge length should be greater than crop_h * ratio to be considered valid.
-
         maxlenid = len(thetavotes)
         maxlen = 0
 
@@ -891,16 +906,16 @@ class LineDelayEstimator(object):
 
         drawing = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
         color_contours = (0, 255, 0)  # green - color for contours
-        color = (0, 0, 255)  # blue - color for convex hull
+        color_hull = (0, 0, 255)  # color for convex hull
         ctr = np.array(pointList).reshape((-1, 1, 2)).astype(np.int32)
-        cv2.drawContours(drawing, [ctr], 0, color_contours, 1, 8)
+        cv2.drawContours(drawing, [ctr], 0, color_contours, thickness=2, lineType=8)
 
         keypoints = hullToKeypoints(hull, 2)
         hullContour = hullToIntegerContour(hull)
         blank = np.zeros((1, 1))
         drawing = cv2.drawKeypoints(drawing, keypoints, blank, (0, 0, 255), cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
 
-        cv2.drawContours(drawing, [hullContour], 0, color, 1, 8)
+        cv2.drawContours(drawing, [hullContour], 0, color_hull, thickness=2, lineType=8)
         # if DEBUG:
         #     winname = "Convex hull of band {} at side {}".format(bi, side)
         #     cv2.imshow(winname, drawing)
@@ -912,14 +927,11 @@ class LineDelayEstimator(object):
         elif maxlen > minlenratio2 * crop_h and thetavotes[maxlenid][NUM_THETA] >= 1:
             maxid = maxlenid
         else:
-            print('block {} side {}: No valid theta found have more than 1 votes and enough length.'.format(bi, side))
+            print('No valid theta found have more than 1 votes and enough length.')
             print('max len of a segment group {:.2f}, votes on the segment group {}; '
                   'max votes on a segment group {}, combined length of the segment group {:.2f}.'.
                   format(maxlen, thetavotes[maxlenid][NUM_THETA], maxVotes,
                          thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH]))
-            print('height of the cropped rectified image {}. Min required length {} for a segment group '
-                  'of multiple votes, min required length for a segment of one vote: {}.\n'.format(
-                crop_h, crop_h * minlenratio, crop_h * minlenratio2))
             return None, None
 
         # check that the supporting segments are not too close to border
@@ -935,9 +947,8 @@ class LineDelayEstimator(object):
         if supportcenter[0] < padding or supportcenter[1] < padding or \
                 supportcenter[0] > crop_w - padding or supportcenter[1] > crop_h - padding:
             if DEBUG:
-                print("Contour at side {} of band {} discarded for "
-                      "its contour supporting center x {:.2f} or y {:.2f} to border < {:.2f}.".format(
-                    side, bi, supportcenter[0], supportcenter[1], padding))
+                print("Contour discarded for its contour supporting center x {:.2f} or y {:.2f} to border < {:.2f}.".format(
+                      supportcenter[0], supportcenter[1], padding))
             return None, None
 
         theta = thetavotes[maxid][ACCUMULATED_THETA] / thetavotes[maxid][NUM_THETA]
@@ -946,26 +957,33 @@ class LineDelayEstimator(object):
         thetadeg = theta * 180 / math.pi
         if thetadeg < 5 or thetadeg > 85:
             if DEBUG:
-                print("Contour at side {} of band {} discarded for "
-                      "almost vertical minAreaRect of slope {:.2f} deg.".format(
-                    side, bi, thetadeg))
+                print("Contour discarded for almost vertical minAreaRect of slope {:.2f} deg.".format(thetadeg))
             return None, None
 
         orig_pts = self.distortedCoordinateArrayInRawImage(supportpoints)
         dx = supportpoints[-1, 0] - supportpoints[0, 0]
         dy = orig_pts[-1, 1] - orig_pts[0, 1]
+        color_point = (255, 110, 50)
+        drawing = drawThickPoints(supportpoints, drawing, 4, color_point, 2)
+        filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
+        cv2.imwrite(filename, drawing)
         if DEBUG:
-            drawing = drawThickPoints(supportpoints, drawing, 3, (255, 150, 0), 2)
-            origdrawing = drawThickPoints(orig_pts, self.raw_image, 3, (255, 150, 0), 2)
+            origdrawing = drawThickPoints(orig_pts, self.raw_image, 4, color_point, 2)
+            orig_pts_int32 = int32Points(orig_pts)
+            cv2.polylines(origdrawing, [orig_pts_int32], True, color_hull, thickness=2)
+
+            filename = os.path.join(outputdir, '{}_{}_{}_original_points.jpg'.format(imageid, bi, side))
+            cv2.imwrite(filename, origdrawing[self.roi[0]:self.roi[2], self.roi[1]:self.roi[3]])
+
             winname = "Convex hull of band {} at side {}".format(bi, side)
             cv2.imshow(winname, drawing)
             cv2.waitKey(WAITKEY)
 
-        print('Block {} at side {}: Contour analysis found theta {:.2f} deg.\n'.format(bi, side, thetadeg))
-        filename = os.path.join(outputdir, '{}_{}_{}_hull.jpg'.format(imageid, bi, side))
-        cv2.imwrite(filename, drawing)
+        print('Contour analysis found theta {:.2f} deg, line segment rectified start {} end {}, '
+              'original start {} end {}.'.format(thetadeg, supportpoints[0, :], supportpoints[-1, :],
+                                                 orig_pts[0, :], orig_pts[-1, :]))
 
-        # Refinement: compute dx dy for all supporting points is unnecessary, note dx / dy == np.median(dx_dy_list)
+        # Note computing dx dy for all supporting points is unnecessary, note dx / dy == np.median(dx_dy_list)
         return dx / dy, thetavotes[maxid][ACCUMULATED_SEGMENT_LENGTH]
 
     def compute_line_delay(self, image_rolling_leds, imageid):
@@ -995,6 +1013,9 @@ class LineDelayEstimator(object):
         # because cropping does not affect the line delay estimate.
         image = undistorted_rolling_leds[self.roi_rectified_int[0]:self.roi_rectified_int[2],
                                          self.roi_rectified_int[1]:self.roi_rectified_int[3]]
+        if DEBUG:
+            outputimagename = os.path.join(self.debug_dir, "cropped undistorted image rolling led.jpg")
+            cv2.imwrite(outputimagename, image)
         self.raw_image = image_rolling_leds_norm
 
         # Select the red channel, and threshold to get the bright circles.
@@ -1019,7 +1040,9 @@ class LineDelayEstimator(object):
 
         if DEBUG:
             filename = os.path.join(self.debug_dir, 'image_rolling_leds_{}.jpg'.format(imageid))
-            cv2.imwrite(filename, image_rolling_leds)
+            image_rolling_leds_copy = image_rolling_leds.copy()
+            cv2.rectangle(image_rolling_leds_copy, (self.roi[1], self.roi[0]), (self.roi[3], self.roi[2]), (36, 255, 12), 2)
+            cv2.imwrite(filename, image_rolling_leds_copy)
 
             filename = os.path.join(self.debug_dir, 'undistorted_image_rolling_leds_{}.jpg'.format(imageid))
             cv2.imwrite(filename, undistorted_rolling_leds)
@@ -1254,7 +1277,19 @@ def main():
         args.roi = [top, left, bottom, right]
         cv2.destroyAllWindows()
 
-    stream = open(args.outputfile, 'a')
+    if DEBUG:
+        winname = "Image with all LEDs on"
+        drawing = image_all_led.copy()
+        cv2.rectangle(drawing, (args.roi[1], args.roi[0]), (args.roi[3], args.roi[2]), (36, 255, 12), 2)
+        cv2.imshow(winname, drawing)
+        cv2.waitKey(WAITKEY)
+        outputimgname = os.path.join(args.debug_dir, '{}_{}.jpg'.format(winname, frame_all_led_on_id))
+        cv2.imwrite(outputimgname, drawing)
+
+
+    outputfile = os.path.join(args.debug_dir, "line_delay_led.log")
+    print('rolling shutter line delay output file: {}'.format(outputfile))
+    stream = open(outputfile, 'a')
     width = image_all_led.shape[1]
     height = image_all_led.shape[0]
 

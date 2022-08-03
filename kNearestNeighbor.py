@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import math
 import warnings
+import os
 
 import cv2
 import numpy as np
@@ -272,12 +273,13 @@ def boundingRect(coordinates):
     return [top, left, bottom, right]
 
 
-def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True):
+def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True, roi=None, outputdir=""):
     """
     draw coordinates of circles on the image, (x, y), x for column, y for row.
     :param circles:
     :param coordinates:
     :param img:
+    :param roi:
     :return:
     """
     font = cv2.FONT_HERSHEY_SIMPLEX
@@ -297,8 +299,17 @@ def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True):
         vis[:h, :w] = img
         vis[:h, w + 5:w * 2 + 5] = circle_img
         winname = "Circle center coordinates"
-        filename = "{}.jpg".format(winname)
-        cv2.imwrite(filename, circle_img)
+        filename = os.path.join(outputdir, "{}.jpg".format(winname))
+        if roi is not None:
+            pad = 15
+            top = 0 if roi[0] - pad < 0 else roi[0] - pad
+            left = 0 if roi[1] - pad < 0 else roi[1] - pad
+            bottom = h if roi[2] + pad > h else roi[2] + pad
+            right = w if roi[3] + pad > w else roi[3] + pad
 
-        cv2.imshow(winname, circle_img)
+            cv2.imwrite(filename, circle_img[top:bottom, left:right])
+            cv2.imshow(winname, circle_img[top:bottom, left:right])
+        else:
+            cv2.imwrite(filename, circle_img)
+            cv2.imshow(winname, circle_img)
         cv2.waitKey(waitMillisec)

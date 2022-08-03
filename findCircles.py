@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import os
 
 import cv2
 import numpy as np
@@ -49,24 +50,29 @@ def suppress(fs, x):
             return True
 
 
-def draw_circles(img, sfs, winname):
+def draw_circles(img, keypoints, winname, roi, outputdir=""):
     blank = np.zeros((1, 1))
-    circle_img = cv2.drawKeypoints(img, sfs, blank, (0, 0, 255),
+    circle_img = cv2.drawKeypoints(img, keypoints, blank, (0, 0, 255),
                                    cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
 
-    filename = '{}.jpg'.format(winname)
-    cv2.imwrite(filename, circle_img)
-
-    cv2.imshow(winname, circle_img)
+    filename = os.path.join(outputdir, '{}.jpg'.format(winname))
+    if roi is not None:
+        cv2.imwrite(filename, circle_img[roi[0]:roi[2], roi[1]:roi[3]])
+        cv2.imshow(winname, circle_img[roi[0]:roi[2], roi[1]:roi[3]])
+    else:
+        cv2.imwrite(filename, circle_img)
+        cv2.imshow(winname, circle_img)
     cv2.waitKey(1000)
 
 
-def find_circles(img, roi = None, method=0, cull_by_size = True, intensity_thresh = 127, draw_result = True):
+def find_circles(img, roi=None, method=0, cull_by_size=True, intensity_thresh=127, draw_result=True, outputdir=""):
     """
     find circles in the red channel of an image with the MSER or SimpleBlobDetector.
     MSER of default parameters does not work well with binary images.
     :param img: image should have 3 dimens
     :param method: 0 for MSER 1 for simpleBlobDetector
+    :param cull_by_size: remove circles too small or too large
+    :param intensity_thresh: only used by SimpleBlobDetector
     :return: a list of detected circles
     See https://stackoverflow.com/questions/9860667/writing-robust-color-and-size-invariant-circle-detection-with-opencv-based-on
     When the detected circle has a imprecise radius, circle center may be accurate if the circle is well distributed.
@@ -147,20 +153,19 @@ def find_circles(img, roi = None, method=0, cull_by_size = True, intensity_thres
 
         # Show blobs
         winname = "Circular blobs in ROI"
-        filename = '{}.jpg'.format(winname)
+        filename = os.path.join(outputdir, '{}.jpg'.format(winname))
         cv2.imwrite(filename, blobs)
 
         cv2.imshow(winname, blobs)
         cv2.waitKey(1000)
 
     if cull_by_size:
-        # remove circles too small or too large
         fraction = 0.64
         medianDiameter = np.median([x.size for x in sfs])
         print('diameter median {:.2f}'.format(medianDiameter))
         sfs = [x for x in sfs if medianDiameter * fraction < x.size < medianDiameter / fraction]
 
     if draw_result:
-        draw_circles(img, sfs, "Detected circles after removal by size")
+        draw_circles(img, sfs, "Detected circles after removal by size", roi, outputdir)
 
     return sfs
