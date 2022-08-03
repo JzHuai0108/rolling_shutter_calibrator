@@ -38,7 +38,7 @@ def coherency(x, gray_img):
 
 def suppress(fs, x):
     """
-    check if to suppress x based on circles in fs.
+    check if to suppress x based on blobs in fs.
     :param x:
     :return:
     """
@@ -50,32 +50,31 @@ def suppress(fs, x):
             return True
 
 
-def draw_circles(img, keypoints, winname, roi, outputdir=""):
+def draw_blobs(img, keypoints, winname, roi, outputdir=""):
     blank = np.zeros((1, 1))
-    circle_img = cv2.drawKeypoints(img, keypoints, blank, (0, 0, 255),
+    blob_img = cv2.drawKeypoints(img, keypoints, blank, (0, 0, 255),
                                    cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
 
     filename = os.path.join(outputdir, '{}.jpg'.format(winname))
     if roi is not None:
-        cv2.imwrite(filename, circle_img[roi[0]:roi[2], roi[1]:roi[3]])
-        cv2.imshow(winname, circle_img[roi[0]:roi[2], roi[1]:roi[3]])
+        cv2.imwrite(filename, blob_img[roi[0]:roi[2], roi[1]:roi[3]])
+        cv2.imshow(winname, blob_img[roi[0]:roi[2], roi[1]:roi[3]])
     else:
-        cv2.imwrite(filename, circle_img)
-        cv2.imshow(winname, circle_img)
+        cv2.imwrite(filename, blob_img)
+        cv2.imshow(winname, blob_img)
     cv2.waitKey(1000)
 
 
-def find_circles(img, roi=None, method=0, cull_by_size=True, intensity_thresh=127, draw_result=True, outputdir=""):
+def find_blobs(img, roi=None, method=0, cull_by_size=True, intensity_thresh=127, draw_result=True, outputdir=""):
     """
-    find circles in the red channel of an image with the MSER or SimpleBlobDetector.
+    find blobs in the red channel of an image with the MSER or SimpleBlobDetector.
     MSER of default parameters does not work well with binary images.
     :param img: image should have 3 dimens
     :param method: 0 for MSER 1 for simpleBlobDetector
-    :param cull_by_size: remove circles too small or too large
+    :param cull_by_size: remove blobs too small or too large
     :param intensity_thresh: only used by SimpleBlobDetector
-    :return: a list of detected circles
+    :return: a list of detected blobs
     See https://stackoverflow.com/questions/9860667/writing-robust-color-and-size-invariant-circle-detection-with-opencv-based-on
-    When the detected circle has a imprecise radius, circle center may be accurate if the circle is well distributed.
     """
 
     if len(img.shape) < 3:
@@ -86,7 +85,7 @@ def find_circles(img, roi=None, method=0, cull_by_size=True, intensity_thresh=12
         red_img = img[:, :, 2]
 
     # red_img = cv2.normalize(red_img, None, 0, 255, norm_type=cv2.NORM_MINMAX) # Normalization does not improve.
-    # red_img = cv2.equalizeHist(red_img) # equalize leads to worse circle detections,
+    # red_img = cv2.equalizeHist(red_img) # equalize leads to worse blob detections,
     # sometimes more false positives, sometimes more false negatives.
     if method == 0:
         is_v2 = cv2.__version__.startswith("2.")
@@ -131,7 +130,7 @@ def find_circles(img, roi=None, method=0, cull_by_size=True, intensity_thresh=12
     fs = detector.detect(red_img) # use 3 channel original image causes worse results.
     fs = sorted(fs, key=lambda x: -x.size)
     # for i, x in enumerate(fs):
-    #     print('Circle {}: {}, {}, {}'.format(i, x.pt[0], x.pt[1], x.size))
+    #     print('blob {}: {}, {}, {}'.format(i, x.pt[0], x.pt[1], x.size))
 
     sfs = [x for x in fs if not suppress(fs, x)]
 
@@ -147,12 +146,12 @@ def find_circles(img, roi=None, method=0, cull_by_size=True, intensity_thresh=12
         blobs = cv2.drawKeypoints(red_img, sfs, blank, (0, 0, 255),
                                   cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
 
-        text = "Number of Circular Blobs: " + str(len(sfs))
+        text = "Number of detected blobs: " + str(len(sfs))
         cv2.putText(blobs, text, (50, red_img.shape[0] - 50),
                     cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 100, 255), 2)
 
         # Show blobs
-        winname = "Circular blobs in ROI"
+        winname = "Blobs in the ROI"
         filename = os.path.join(outputdir, '{}.jpg'.format(winname))
         cv2.imwrite(filename, blobs)
 
@@ -166,6 +165,6 @@ def find_circles(img, roi=None, method=0, cull_by_size=True, intensity_thresh=12
         sfs = [x for x in sfs if medianDiameter * fraction < x.size < medianDiameter / fraction]
 
     if draw_result:
-        draw_circles(img, sfs, "Detected circles after removal by size", roi, outputdir)
+        draw_blobs(img, sfs, "Blobs after pruning by size", roi, outputdir)
 
     return sfs

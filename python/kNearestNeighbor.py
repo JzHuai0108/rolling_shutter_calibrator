@@ -8,7 +8,7 @@ import numpy as np
 
 import largestComponent
 
-SENTINEL = 1000  # sentinel for invalid circle center coordinate.
+SENTINEL = 1000  # sentinel for invalid blob center coordinate.
 
 def nearestNeighbors(trainData, k=3, cutoffratio=0.7):
     """
@@ -70,38 +70,38 @@ def keepValidCoordinates(coordinates, centers):
     return np.array(valid_coordinates), np.array(valid_centers)
 
 
-def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1):
+def assignCoordinatesToPoints(blob_centers, expected_blob_dist=-1):
     """
     Assign coordinates to points.
     First find the largest connected component, then choose the point closest to its gravity center as the origin,
     and assign coordinates to points in the component.
     For other points not in the largest component, use estimated point distance to compute their coordinates.
-    :param circle_centers: numpy array each row is (x, y) in pixel units. x axis is from left to right, y axis from top to bottom.
-    :param expected_circle_dist: expected circle distance. If -1, it will be estimated.
+    :param blob_centers: numpy array each row is (x, y) in pixel units. x axis is from left to right, y axis from top to bottom.
+    :param expected_blob_dist: expected blob distance. If -1, it will be estimated.
     :param cutoffratio: in selecting neighbors for a point, a candidate will be dismissed if
     its distance x cutoffratio > the nearest neighbor's distance.
-    :return: coordinates for circle centers. A point's coordinates will be set to sentinel if
+    :return: coordinates for blob centers. A point's coordinates will be set to sentinel if
         coordinate determination fails.
-        Also return distance between circle horizontally in the central area of raw image where the distortion is small.
+        Also return distance between blob horizontally in the central area of raw image where the distortion is small.
     """
 
-    angle_tolerance = 15 * math.pi / 180  # the allowed angle uncertainty in checking if two circles
+    angle_tolerance = 15 * math.pi / 180  # the allowed angle uncertainty in checking if two blobs
     # satisfy the horizontal, vertical or diagonal relative positions.
-    # dist_tolerance = 10  # the uncertainty allowed in checking if two circles satisfy the expected distance.
+    # dist_tolerance = 10  # the uncertainty allowed in checking if two blobs satisfy the expected distance.
     round_tolerance = 0.2  # allowed uncertainty in checking if a coordinate is close to an integer.
     led_panel_cols = 10
     cutoffratio = 0.8  # >0.7 = sqrt(2)/2 to exclude diagonals and to keep only horizontal and vertical edges.
 
-    neighbor_list, distance_list = nearestNeighbors(circle_centers, 4, cutoffratio)
+    neighbor_list, distance_list = nearestNeighbors(blob_centers, 4, cutoffratio)
 
-    # estimate circle distance
-    if expected_circle_dist <= 0:
+    # estimate blob distance
+    if expected_blob_dist <= 0:
         alldistances = []
         for distances in distance_list:
             alldistances.extend(distances)
-        expected_circle_dist = np.median(alldistances)
-        print("Median circle center distance of all LEDs in pixels {:.2f}".format(expected_circle_dist))
-    # expected_diagonal_dist = expected_circle_dist * math.sqrt(2)
+        expected_blob_dist = np.median(alldistances)
+        print("Median blob center distance of all LEDs in pixels {:.2f}".format(expected_blob_dist))
+    # expected_diagonal_dist = expected_blob_dist * math.sqrt(2)
 
     # curate neighbors based on distance
     # culled_neighbor_list = []
@@ -112,64 +112,64 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1):
     #     for nid, neig in enumerate(neighbors):
     #         if distance_list[index][nid] < expected_diagonal_dist + dist_tolerance:
     #             culled_neighbors.append(neig)
-    #             # xdist = abs(circle_centers[index, 0] - circle_centers[neig, 0])
+    #             # xdist = abs(blob_centers[index, 0] - blob_centers[neig, 0])
     #             dist = distance_list[index][nid]
     #             culled_distances.append(dist)
     #     culled_neighbor_list.append(culled_neighbors)
     #     culled_distance_list.extend(culled_distances)
 
-    # find largest connected component of circles
-    numcircles = circle_centers.shape[0]
-    g = largestComponent.Graph(numcircles)
+    # find largest connected component of blobs
+    numblobs = blob_centers.shape[0]
+    g = largestComponent.Graph(numblobs)
     for index, neighbors in enumerate(neighbor_list):
         for neighbor in neighbors:
                 g.addEdge(index, neighbor)
     cc = g.connectedComponents()
     maxcomponent_index = np.argmax([len(c) for c in cc])
     maxcomponent = cc[maxcomponent_index]
-    remaining_circles = []
+    remaining_blobs = []
     for index, component in enumerate(cc):
         if index == maxcomponent_index:
             continue
-        remaining_circles.extend(component)
+        remaining_blobs.extend(component)
 
-    # find the circle center closest to the gravity center of the maximum component
+    # find the blob center closest to the gravity center of the maximum component
     mc_points = []
     for c in maxcomponent:
-        mc_points.append(circle_centers[c, :])
+        mc_points.append(blob_centers[c, :])
     mc_center = np.mean(mc_points, axis=0)
     distances = []
     for c in maxcomponent:
-        distances.append(np.linalg.norm(circle_centers[c, :] - mc_center))
+        distances.append(np.linalg.norm(blob_centers[c, :] - mc_center))
 
     sortindices = np.argsort(distances)
     seed_mc_index = sortindices[0]
     seed_index = maxcomponent[seed_mc_index]
 
-    # Compute the horizontal distance based on the circles in the central area of the LED panel.
-    central_circle_indices = list()
+    # Compute the horizontal distance based on the blobs in the central area of the LED panel.
+    central_blob_indices = list()
     for idist in range(9):
         mc_index = sortindices[idist]
-        central_circle_indices.append(maxcomponent[mc_index])
+        central_blob_indices.append(maxcomponent[mc_index])
     central_dists = []
-    for icircle in central_circle_indices:
-        central_dists.extend(distance_list[icircle])
+    for iblob in central_blob_indices:
+        central_dists.extend(distance_list[iblob])
     refined_dist = np.median(central_dists)
-    print("Circle center distance at the central area of the LED panel in pixels {:.2f}".format(refined_dist))
+    print("Blob center distance at the central area of the LED panel in pixels {:.2f}".format(refined_dist))
 
-    # mark the circles in the largest component with nominal coordinates
-    coordinates = np.full((numcircles, 2), SENTINEL, dtype=int)
+    # mark the blobs in the largest component with nominal coordinates
+    coordinates = np.full((numblobs, 2), SENTINEL, dtype=int)
     coordinates[seed_index, :] = 0
-    visited = np.full((numcircles, 1), False, dtype=bool)
+    visited = np.full((numblobs, 1), False, dtype=bool)
     queue = [seed_index]
     while len(queue):
         c = queue.pop()
         visited[c] = True
         for neighbor in neighbor_list[c]:
             neighbor_updated = False
-            angle, dist = relativeAngleAndDistance(circle_centers[c, :], circle_centers[neighbor, :])
+            angle, dist = relativeAngleAndDistance(blob_centers[c, :], blob_centers[neighbor, :])
             delta = np.array([SENTINEL, SENTINEL])
-            # if abs(dist - expected_circle_dist) < dist_tolerance:
+            # if abs(dist - expected_blob_dist) < dist_tolerance:
             if - angle_tolerance < angle < angle_tolerance:
                 delta = np.array([1, 0])
             if math.pi * 0.5 - angle_tolerance < angle < math.pi * 0.5 + angle_tolerance:
@@ -196,10 +196,10 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1):
                         if coordinates[neighbor, 0] != expected_coord[0] or \
                                 coordinates[neighbor, 1] != expected_coord[1]:
                             msg = "neighbor {} of coordinates {} disagrees with computed coordinates {}. " \
-                                  "Try to adjust the circle distance!".\
+                                  "Try to adjust the blob distance!".\
                                 format(neighbor, coordinates[neighbor], expected_coord)
                             warnings.warn(msg)
-                            return np.full((numcircles, 2), SENTINEL, dtype=int), refined_dist
+                            return np.full((numblobs, 2), SENTINEL, dtype=int), refined_dist
                     else:
                         coordinates[neighbor, :] = expected_coord
                         queue.append(neighbor)
@@ -215,38 +215,38 @@ def assignCoordinatesToPoints(circle_centers, expected_circle_dist=-1):
             if not visited[neighbor] and not neighbor_updated:
                 queue.append(neighbor)
 
-    # mark the remaining circles by calculation with the center distance
+    # mark the remaining blobs by calculation with the center distance
     # 1. compute the center of the largest component
     center_pixels = np.array([0, 0], dtype=np.float64)
     center_coordinates = np.array([0, 0], dtype=np.float64)
     valid_coordinates = 0
     for c in maxcomponent:
         if coordinates[c, 0] != SENTINEL:
-            center_pixels += circle_centers[c, :]
+            center_pixels += blob_centers[c, :]
             center_coordinates += coordinates[c, :]
             valid_coordinates += 1
     if valid_coordinates == 0:
-        warnings.warn('Unable to find valid coordinates for circles in the max component.'
-                      ' Try to adjust the circle distance!')
+        warnings.warn('Unable to find valid coordinates for blobs in the max component.'
+                      ' Try to adjust the blob distance!')
         return coordinates, refined_dist
 
     center_pixels /= valid_coordinates
     center_coordinates /= valid_coordinates
 
-    # 2. assign coordinates to every circle outside of the largest component
+    # 2. assign coordinates to every blob outside of the largest component
     # according to their distance to the gravity center of the largest component.
-    for circle_index in remaining_circles:
-        delta_pixels = circle_centers[circle_index, :] - center_pixels
-        delta_coordinates = np.divide(delta_pixels, expected_circle_dist)
-        circle_coord = center_coordinates + delta_coordinates
-        if isCloseToInteger(circle_coord[0], round_tolerance) and \
-                isCloseToInteger(circle_coord[1], round_tolerance) and \
-                abs(round(circle_coord[0])) <= led_panel_cols and \
-                abs(round(circle_coord[1])) <= led_panel_cols:
-            coordinates[circle_index, 0] = round(circle_coord[0])
-            coordinates[circle_index, 1] = round(circle_coord[1])
+    for blob_index in remaining_blobs:
+        delta_pixels = blob_centers[blob_index, :] - center_pixels
+        delta_coordinates = np.divide(delta_pixels, expected_blob_dist)
+        blob_coord = center_coordinates + delta_coordinates
+        if isCloseToInteger(blob_coord[0], round_tolerance) and \
+                isCloseToInteger(blob_coord[1], round_tolerance) and \
+                abs(round(blob_coord[0])) <= led_panel_cols and \
+                abs(round(blob_coord[1])) <= led_panel_cols:
+            coordinates[blob_index, 0] = round(blob_coord[0])
+            coordinates[blob_index, 1] = round(blob_coord[1])
         else:
-            print("Coordinate not close to integer {}, {}".format(circle_coord[0], circle_coord[1]))
+            print("Coordinate not close to integer {}, {}".format(blob_coord[0], blob_coord[1]))
 
     return coordinates, refined_dist
 
@@ -273,10 +273,10 @@ def boundingRect(coordinates):
     return [top, left, bottom, right]
 
 
-def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True, roi=None, outputdir=""):
+def drawCoordinates(blobs, coordinates, img, waitMillisec=1000, DEBUG=True, roi=None, outputdir=""):
     """
-    draw coordinates of circles on the image, (x, y), x for column, y for row.
-    :param circles:
+    draw coordinates of blobs on the image, (x, y), x for column, y for row.
+    :param blobs:
     :param coordinates:
     :param img:
     :param roi:
@@ -286,10 +286,10 @@ def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True, ro
     fontScale = 0.35
     thickness = 1
     blank = np.zeros((1, 1))
-    circle_img = cv2.drawKeypoints(img, circles, blank, (0, 0, 255),
+    blob_img = cv2.drawKeypoints(img, blobs, blank, (0, 0, 255),
                                    cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
-    for index, f in enumerate(circles):
-        cv2.putText(circle_img, '({:.0f},{:.0f})'.format(coordinates[index, 0], coordinates[index, 1]),
+    for index, f in enumerate(blobs):
+        cv2.putText(blob_img, '({:.0f},{:.0f})'.format(coordinates[index, 0], coordinates[index, 1]),
                     (int(f.pt[0] - 15), int(f.pt[1] + 20)), font, fontScale, (0, 255, 0), thickness, cv2.LINE_AA)
 
     if DEBUG:
@@ -297,8 +297,8 @@ def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True, ro
         vis = np.zeros((h, w * 2 + 5), np.uint8)
         vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
         vis[:h, :w] = img
-        vis[:h, w + 5:w * 2 + 5] = circle_img
-        winname = "Circle center coordinates"
+        vis[:h, w + 5:w * 2 + 5] = blob_img
+        winname = "Blob centers' coordinates on the panel"
         filename = os.path.join(outputdir, "{}.jpg".format(winname))
         if roi is not None:
             pad = 15
@@ -307,9 +307,9 @@ def drawCoordinates(circles, coordinates, img, waitMillisec=1000, DEBUG=True, ro
             bottom = h if roi[2] + pad > h else roi[2] + pad
             right = w if roi[3] + pad > w else roi[3] + pad
 
-            cv2.imwrite(filename, circle_img[top:bottom, left:right])
-            cv2.imshow(winname, circle_img[top:bottom, left:right])
+            cv2.imwrite(filename, blob_img[top:bottom, left:right])
+            cv2.imshow(winname, blob_img[top:bottom, left:right])
         else:
-            cv2.imwrite(filename, circle_img)
-            cv2.imshow(winname, circle_img)
+            cv2.imwrite(filename, blob_img)
+            cv2.imshow(winname, blob_img)
         cv2.waitKey(waitMillisec)

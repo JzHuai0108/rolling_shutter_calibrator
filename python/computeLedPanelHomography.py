@@ -5,7 +5,7 @@ import sys
 
 import cv2
 import numpy as np
-import findCircles
+import BlobDetector
 import kNearestNeighbor
 import homography
 import VideoManager
@@ -18,15 +18,15 @@ def inBins(val, bin_list):
             return True
 
 
-def compute_homography_opencv(circles_for_homography, coordinates_for_homography, coord_shift, circle_dist):
-    centers = np.zeros((len(circles_for_homography), 2), dtype=np.float32)
-    coordinates_scaled = np.zeros((len(circles_for_homography), 2), dtype=np.float32) # for visualizing homography correction.
-    coordinates = np.zeros((len(circles_for_homography), 2), dtype=np.float32) # for correcting perspective effect.
-    for index, c in enumerate(circles_for_homography):
+def compute_homography_opencv(blobs_for_homography, coordinates_for_homography, coord_shift, blob_dist):
+    centers = np.zeros((len(blobs_for_homography), 2), dtype=np.float32)
+    coordinates_scaled = np.zeros((len(blobs_for_homography), 2), dtype=np.float32) # for visualizing homography correction.
+    coordinates = np.zeros((len(blobs_for_homography), 2), dtype=np.float32) # for correcting perspective effect.
+    for index, c in enumerate(blobs_for_homography):
         centers[index, 0] = c.pt[0]
         centers[index, 1] = c.pt[1]
-        coordinates_scaled[index, 0] = (coordinates_for_homography[index, 0] + coord_shift[0] + 10) * circle_dist
-        coordinates_scaled[index, 1] = (coordinates_for_homography[index, 1] + coord_shift[1] + 3) * circle_dist
+        coordinates_scaled[index, 0] = (coordinates_for_homography[index, 0] + coord_shift[0] + 10) * blob_dist
+        coordinates_scaled[index, 1] = (coordinates_for_homography[index, 1] + coord_shift[1] + 3) * blob_dist
         coordinates[index, 0] = coordinates_for_homography[index, 0] + coord_shift[0]
         coordinates[index, 1] = coordinates_for_homography[index, 1] + coord_shift[1]
 
@@ -53,24 +53,24 @@ def compute_homography_opencv(circles_for_homography, coordinates_for_homography
     return actual_h, scaled_h
 
 
-def compute_homography_custom(circles_for_homography, coordinates_for_homography, coord_shift, circle_dist):
+def compute_homography_custom(blobs_for_homography, coordinates_for_homography, coord_shift, blob_dist):
     """
     compute homography with custom DLT.
-    :param circles_for_homography
+    :param blobs_for_homography
     :param coordinates_for_homography
     :param coord_shift shift the coordinates to avoid negatives for better visualization.
-    :param circle_dist average horizontal distance between LEDs in pixels.
+    :param blob_dist average horizontal distance between LEDs in pixels.
     :return:
     """
-    centers2 = np.zeros((3, len(circles_for_homography)), dtype=np.float32)
-    coordinates_scaled2 = np.zeros((3, len(circles_for_homography)), dtype=np.float32)
-    coordinates2 = np.zeros((3, len(circles_for_homography)), dtype=np.float32)
-    for index, c in enumerate(circles_for_homography):
+    centers2 = np.zeros((3, len(blobs_for_homography)), dtype=np.float32)
+    coordinates_scaled2 = np.zeros((3, len(blobs_for_homography)), dtype=np.float32)
+    coordinates2 = np.zeros((3, len(blobs_for_homography)), dtype=np.float32)
+    for index, c in enumerate(blobs_for_homography):
         centers2[0, index] = c.pt[0]
         centers2[1, index] = c.pt[1]
         centers2[2, index] = 1
-        coordinates_scaled2[0, index] = (coordinates_for_homography[index, 0] + coord_shift[0] + 10) * circle_dist
-        coordinates_scaled2[1, index] = (coordinates_for_homography[index, 1] + coord_shift[1] + 3) * circle_dist
+        coordinates_scaled2[0, index] = (coordinates_for_homography[index, 0] + coord_shift[0] + 10) * blob_dist
+        coordinates_scaled2[1, index] = (coordinates_for_homography[index, 1] + coord_shift[1] + 3) * blob_dist
         coordinates_scaled2[2, index] = 1
         coordinates2[0, index] = coordinates_for_homography[index, 0] + coord_shift[0]
         coordinates2[1, index] = coordinates_for_homography[index, 1] + coord_shift[1]
@@ -89,13 +89,13 @@ def compute_homography_custom(circles_for_homography, coordinates_for_homography
     return actual_h, scaled_h
 
 
-def computeLedPanelHomography(video, circle_dist=45, num_accumulated_images = 7):
+def computeLedPanelHomography(video, blob_dist=45, num_accumulated_images = 7):
     """
     compute the homography to remove the perspective effect of the camera viewing 
     the LED panel in rolling shutter mode.
     :param video: video file
-    :param circle_dist: the estimated horizontal distance between LED circle centers in pixels
-    :param num_accumulated_images: how many images to accumulate detected circles?
+    :param blob_dist: the estimated horizontal distance between LED blob centers in pixels
+    :param num_accumulated_images: how many images to accumulate detected blobs?
     :return:
     """
     output_dir = os.path.dirname(video)
@@ -107,63 +107,63 @@ def computeLedPanelHomography(video, circle_dist=45, num_accumulated_images = 7)
         print("Failed to open video {}".format(video))
         return
     draw_img = None
-    accumulated_circles = None
-    circleCenterDist = None
+    accumulated_blobs = None
+    blobCenterDist = None
     for image_index in range(num_accumulated_images):
         _, img = video_manager.nextFrame()
         draw_img = img
-        img = findCircles.android_image_to_opencv_image(img)
+        img = BlobDetector.android_image_to_opencv_image(img)
 
-        circles = findCircles.find_circles(img, draw_result=False)
-        if accumulated_circles:
-            num_kept_circles = len(accumulated_circles)
-            accumulated_circles.extend(circles)
-            new_accumulated_circles = [x for x in accumulated_circles if
-                                     not findCircles.suppress(accumulated_circles, x)]
-            accumulated_circles = new_accumulated_circles
+        blobs = BlobDetector.find_blobs(img, draw_result=False)
+        if accumulated_blobs:
+            num_kept_blobs = len(accumulated_blobs)
+            accumulated_blobs.extend(blobs)
+            new_accumulated_blobs = [x for x in accumulated_blobs if
+                                     not BlobDetector.suppress(accumulated_blobs, x)]
+            accumulated_blobs = new_accumulated_blobs
         else:
-            accumulated_circles = circles
-            num_kept_circles = 0
-        num_new_circles = len(accumulated_circles) - num_kept_circles
-        print('#New circles {} #Total circles {}'.format(num_new_circles, len(accumulated_circles)))
-        centers = np.zeros((len(accumulated_circles), 2), dtype=np.float32)
-        for index, c in enumerate(accumulated_circles):
+            accumulated_blobs = blobs
+            num_kept_blobs = 0
+        num_new_blobs = len(accumulated_blobs) - num_kept_blobs
+        print('#New blobs {} #Total blobs {}'.format(num_new_blobs, len(accumulated_blobs)))
+        centers = np.zeros((len(accumulated_blobs), 2), dtype=np.float32)
+        for index, c in enumerate(accumulated_blobs):
             centers[index, 0] = c.pt[0]
             centers[index, 1] = c.pt[1]
-        coordinates, circleCenterDist = kNearestNeighbor.assignCoordinatesToPoints(centers, circle_dist)
+        coordinates, blobCenterDist = kNearestNeighbor.assignCoordinatesToPoints(centers, blob_dist)
 
-    # filter circles by size percentile,
-    radius_list = [circle.size for circle in accumulated_circles]
+    # filter blobs by size percentile,
+    radius_list = [blob.size for blob in accumulated_blobs]
     num_bins = 10
     binsize, bins, patches = plt.hist(radius_list, num_bins, facecolor='blue', alpha=0.5)
     print('n:{}\nbins:{}\n'.format(binsize, bins))
     # plt.show()
 
-    # pick top 3 bins and get the indices of circles in these bins
+    # pick top 3 bins and get the indices of blobs in these bins
     sort_indices = [i[0] for i in sorted(enumerate(binsize), key=lambda x: x[1])]
     numKeptBins = 3
     keep_bin_indices = sort_indices[-numKeptBins:]
     print("Chosen bins {}".format(keep_bin_indices))
     boundaries = []
-    circle_count = 0
+    blob_count = 0
     for bin_index in keep_bin_indices:
         boundaries.append((bins[bin_index], bins[bin_index + 1]))
-        circle_count += binsize[bin_index]
+        blob_count += binsize[bin_index]
 
-    # copy the circles and coordinates out
-    circles_for_homography = []
+    # copy the blobs and coordinates out
+    blobs_for_homography = []
     coordinates_for_homography = np.zeros((0, 2))
-    for index, circle in enumerate(accumulated_circles):
-        if inBins(circle.size, boundaries) and coordinates[index, 0] != kNearestNeighbor.SENTINEL and \
+    for index, blob in enumerate(accumulated_blobs):
+        if inBins(blob.size, boundaries) and coordinates[index, 0] != kNearestNeighbor.SENTINEL and \
                 coordinates[index, 1] != kNearestNeighbor.SENTINEL:
-            circles_for_homography.append(circle)
+            blobs_for_homography.append(blob)
             coordinates_for_homography = np.vstack([coordinates_for_homography, coordinates[index, :]])
 
-    assert len(circles_for_homography) <= circle_count, "Chosen circles {} and expected circle count {}".\
-        format(len(circles_for_homography), circle_count)
-    print("Chosen #circles {}".format(len(circles_for_homography)))
+    assert len(blobs_for_homography) <= blob_count, "Chosen blobs {} and expected blob count {}".\
+        format(len(blobs_for_homography), blob_count)
+    print("Chosen #blobs {}".format(len(blobs_for_homography)))
 
-    kNearestNeighbor.drawCoordinates(circles_for_homography, coordinates_for_homography, draw_img, -1)
+    kNearestNeighbor.drawCoordinates(blobs_for_homography, coordinates_for_homography, draw_img, -1)
 
     min_coordinates = np.amin(coordinates_for_homography, axis=0)
     coord_shift = min_coordinates
@@ -175,9 +175,9 @@ def computeLedPanelHomography(video, circle_dist=45, num_accumulated_images = 7)
     print('coord shift {}'.format(coord_shift))
 
     actual_h, scaled_h = compute_homography_opencv(
-        circles_for_homography, coordinates_for_homography, coord_shift, circle_dist)
+        blobs_for_homography, coordinates_for_homography, coord_shift, blob_dist)
 
-    # compute_homography_custom(circles_for_homography, coordinates_for_homography, coord_shift, circle_dist)
+    # compute_homography_custom(blobs_for_homography, coordinates_for_homography, coord_shift, blob_dist)
 
     # Warp image with homography
     im_warp = cv2.warpPerspective(draw_img, scaled_h, (draw_img.shape[1], draw_img.shape[0]))
@@ -192,8 +192,8 @@ def computeLedPanelHomography(video, circle_dist=45, num_accumulated_images = 7)
 
     with open(homography_txt, "a") as stream:
         stream.write("#Homography computed with image from {} to {} with #correspondences {} "
-                     "and average circle distances (col: {:.2f}, row: {:.2f}) \n".format(
-            0, num_accumulated_images-1, len(circles_for_homography), circleCenterDist, circleCenterDist))
+                     "and average blob distances (col: {:.2f}, row: {:.2f}) \n".format(
+            0, num_accumulated_images-1, len(blobs_for_homography), blobCenterDist, blobCenterDist))
         for row in actual_h:
             stream.write('{}\n'.format(' '.join(map(str, row))))
         print('Homography saved to {}'.format(homography_txt))

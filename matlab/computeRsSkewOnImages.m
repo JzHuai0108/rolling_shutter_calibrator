@@ -1,7 +1,7 @@
 function computeRsSkewOnImages(imageDir, outputDir, t_led, led_gap_px)
 % compute rolling shutter skew from tilted lines caused by the rolling
 % shutter effect and the running columns of the LED panel. The tilted lines
-% and two circle centers are interactively drawn by hand.
+% and two blob centers are interactively drawn by hand.
 
 if nargin < 4
     led_gap_px = 60; % number of pixels between two LED columns' centerlines
