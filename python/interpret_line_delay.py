@@ -111,6 +111,10 @@ class ArgumentParser(object):
                   'Note for opencv image coordinates x axis is from left to right, y top to bottom.\n'
                   'If not provided, user will be prompted to drag a bounding box on the raw image.'))
 
+        self.__parser.add_argument('--roi_txt', default="",
+                                   help="text file containing roi as the first line. "
+                                        "(default: %(default)s)")
+
         self.__parser.add_argument(
             '--frame_all_led_on',
             type=float,
@@ -1176,6 +1180,15 @@ def createDataManager(filename, fpsMultiplier, verticalFlip, imageTopic):
         return VideoManager.VideoManager(filename, fpsMultiplier, verticalFlip)
 
 
+def parseRoiTxt(roi_txt):
+    roi = None
+    with open(roi_txt, 'r') as s:
+        for l in s:
+            elems = l.split(' ')
+            assert len(elems) == 4
+            return [int(elems[0]), int(elems[1]), int(elems[2]), int(elems[3])]
+
+
 def main():
     global DEBUG
     global WAITKEY
@@ -1220,10 +1233,13 @@ def main():
         frame_all_led_on_id = 0
         frame_rolling_led_id = 1
 
-    winname = "Please drag the bounding box, then press q to quit."
-    if args.roi and len(args.roi) == 4:
-        pass
+    image_roi = None
+    if args.roi_txt:
+        image_roi = parseRoiTxt(args.roi_txt)
+    elif args.roi and len(args.roi) == 4:
+        image_roi = args.roi
     else:
+        winname = "Please drag the bounding box, then press q to quit."
         boundingbox_widget = BoundingBoxWidget.BoundingBoxWidget(image_all_led, winname)
         while True:
             cv2.imshow(winname, boundingbox_widget.show_image())
@@ -1238,13 +1254,13 @@ def main():
         top = boundingbox_widget.image_coordinates[-2][1]
         right = boundingbox_widget.image_coordinates[-1][0]
         bottom = boundingbox_widget.image_coordinates[-1][1]
-        args.roi = [top, left, bottom, right]
+        image_roi = [top, left, bottom, right]
         cv2.destroyAllWindows()
 
     if DEBUG:
         winname = "Original image with all LEDs on"
         drawing = image_all_led.copy()
-        cv2.rectangle(drawing, (args.roi[1], args.roi[0]), (args.roi[3], args.roi[2]), (36, 255, 12), 2)
+        cv2.rectangle(drawing, (image_roi[1], image_roi[0]), (image_roi[3], image_roi[2]), (36, 255, 12), 2)
         cv2.imshow(winname, drawing)
         cv2.waitKey(WAITKEY)
         outputimgname = os.path.join(args.debug_dir, '{}_{}.jpg'.format(winname, frame_all_led_on_id))
@@ -1257,7 +1273,7 @@ def main():
     width = image_all_led.shape[1]
     height = image_all_led.shape[0]
 
-    estimator = LineDelayEstimator(args.led_time, args.roi, args.method,
+    estimator = LineDelayEstimator(args.led_time, image_roi, args.method,
                 args.blob_detector, args.angle_tol_deg, args.manual_thresh, args.debug_dir)
     estimator.estimate_projection_params(image_all_led, frame_all_led_on_id)
     if args.video:
