@@ -1,5 +1,5 @@
 import BoundingBoxWidget
-
+import ioUtilities
 import RosbagManager
 import VideoManager
 
@@ -55,14 +55,6 @@ def createDataManager(filename, fpsMultiplier, verticalFlip, imageTopic):
     else:
         return VideoManager.VideoManager(filename, fpsMultiplier, verticalFlip)
 
-def parseRoiTxt(roi_txt):
-    roi = None
-    with open(roi_txt, 'r') as s:
-        for l in s:
-            elems = l.split(' ')
-            assert len(elems) == 4
-            return [int(elems[0]), int(elems[1]), int(elems[2]), int(elems[3])]
-
 
 def main():
     # parseArgs: refer to interpret line delay.py
@@ -94,7 +86,7 @@ def main():
 
     winname = "Please drag the bounding box, then press q to quit."
     if os.path.isfile(args.output_roi):
-        roi = parseRoiTxt(args.output_roi)
+        roi = ioUtilities.parseRoiTxt(args.output_roi)
         cv2.rectangle(image_all_led, (roi[1],roi[0]), (roi[3],roi[2]), (36, 255, 12), 2)
         cv2.imshow(winname, image_all_led)
         cv2.waitKey(3000)

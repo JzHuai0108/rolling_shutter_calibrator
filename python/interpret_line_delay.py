@@ -16,6 +16,7 @@ from scipy.optimize import minimize
 import calibrateCamera
 import BlobDetector
 import BoundingBoxWidget
+import ioUtilities
 import kNearestNeighbor
 import uniqueSegmentToBlock
 import RosbagManager
@@ -1180,15 +1181,6 @@ def createDataManager(filename, fpsMultiplier, verticalFlip, imageTopic):
         return VideoManager.VideoManager(filename, fpsMultiplier, verticalFlip)
 
 
-def parseRoiTxt(roi_txt):
-    roi = None
-    with open(roi_txt, 'r') as s:
-        for l in s:
-            elems = l.split(' ')
-            assert len(elems) == 4
-            return [int(elems[0]), int(elems[1]), int(elems[2]), int(elems[3])]
-
-
 def main():
     global DEBUG
     global WAITKEY
@@ -1235,7 +1227,7 @@ def main():
 
     image_roi = None
     if args.roi_txt:
-        image_roi = parseRoiTxt(args.roi_txt)
+        image_roi = ioUtilities.parseRoiTxt(args.roi_txt)
     elif args.roi and len(args.roi) == 4:
         image_roi = args.roi
     else:

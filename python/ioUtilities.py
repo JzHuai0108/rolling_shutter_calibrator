@@ -4,6 +4,17 @@ import tempfile
 
 DEBUG = False
 
+
+def parseRoiTxt(roi_txt):
+    roi = None
+    with open(roi_txt, 'r') as s:
+        for l in s:
+            elems = l.split(' ')
+            assert len(elems) == 4
+            return [int(elems[0]), int(elems[1]), int(elems[2]), int(elems[3])]
+    return roi
+
+
 def setup_debug_dir(dir_name=None):
     """Creates a debug directory and required subdirectories.
 
