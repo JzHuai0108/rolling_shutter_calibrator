@@ -19,15 +19,37 @@ class RosbagManager(DataManager):
         self.bag = rosbag.Bag(filename, "r")
         self.flip = vflip
         self.bagname = filename
-        rate = 1000 
+        rate = 25
         rate *= rate_multiplier
         self.rate = rate
         self.interval_ms = int(math.floor(1000 / rate))
+        self.current_id = 0
 
         self.bridge = CvBridge()
         self.topicname  = topic
         self.image_topic = self.bag.read_messages(topic)
-        self.current_id = 0
+
+        # bundle = next(self.image_topic)
+        # startFrame = bundle.message
+        # numFrames = 1
+        # while True:
+        #     try:
+        #         bundle = next(self.image_topic)
+        #         if not bundle:
+        #                 break
+        #         else:
+        #             lastFrame = bundle.message
+        #             numFrames += 1
+        #     except StopIteration:
+        #         break
+        
+        # startTime = startFrame.header.stamp
+        # endTime = lastFrame.header.stamp
+        # duration = endTime - startTime
+        # print('frames {}'.format(numFrames))
+        # self.rate = numFrames / duration.to_sec()
+        # print('rate {}'.format(self.rate))
+ 
 
 
     def play(self):
