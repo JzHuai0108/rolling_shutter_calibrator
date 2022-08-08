@@ -15,6 +15,7 @@ from scipy.optimize import minimize
 
 import calibrateCamera
 import BlobDetector
+import BoundingBoxWidget
 import kNearestNeighbor
 import uniqueSegmentToBlock
 import RosbagManager
@@ -261,47 +262,6 @@ def cost_at_boundary(coef, grey_img, halfbandlen, minbandlen, leftcontour):
     else:
         avg_diff = - total_diff / rows
     return avg_diff
-
-
-class BoundingBoxWidget(object):
-    def __init__(self, image, winname):
-        self.original_image = image
-        self.clone = self.original_image.copy()
-        self.winname = winname
-        cv2.namedWindow(winname)
-        cv2.setMouseCallback(winname, self.extract_coordinates)
-
-        # Bounding box reference points
-        self.image_coordinates = []
-
-    def extract_coordinates(self, event, x, y, flags, parameters):
-        # Record starting (x,y) coordinates on left mouse button click
-        if event == cv2.EVENT_LBUTTONDOWN:
-            self.image_coordinates = [(x, y)]
-
-        # Record ending (x,y) coordintes on left mouse button release
-        elif event == cv2.EVENT_LBUTTONUP:
-            if x == self.image_coordinates[-1][0] and y == self.image_coordinates[-1][1]:
-                self.image_coordinates = []
-                return
-            self.image_coordinates.append((x, y))
-            print(
-                'roi(top left bottom right): {} {} {} {}'.format(self.image_coordinates[0][1], self.image_coordinates[0][0],
-                                                            self.image_coordinates[1][1], self.image_coordinates[1][0]))
-            # print('x,y,w,h : ({}, {}, {}, {})'.format(self.image_coordinates[0][0], self.image_coordinates[0][1],
-            #                                           self.image_coordinates[1][0] - self.image_coordinates[0][0],
-            #                                           self.image_coordinates[1][1] - self.image_coordinates[0][1]))
-
-            # Draw rectangle
-            cv2.rectangle(self.clone, self.image_coordinates[0], self.image_coordinates[1], (36, 255, 12), 2)
-            cv2.imshow(self.winname, self.clone)
-
-        # Clear drawing boxes on right mouse button click
-        elif event == cv2.EVENT_RBUTTONDOWN:
-            self.clone = self.original_image.copy()
-
-    def show_image(self):
-        return self.clone
 
 
 def getContour(pointList):
@@ -610,14 +570,14 @@ def onSideOfHull(hull, leftpointid, rightpointid, side):
     numnegatives = len(otherpointids) - numpositives
 
     if side == 0 and numpositives < numnegatives:
-        print('Supporting points on the right side of the left contour?: '
-              'num positive points {} < num negative points {}.'.format(
-            numpositives, numnegatives))
+        # print('Supporting points on the right side of the left contour?: '
+        #       'num positive points {} < num negative points {}.'.format(
+        #     numpositives, numnegatives))
         return False
     if side == 1 and numpositives > numnegatives:
-        print('Supporting points on the left side of the right contour?:'
-              'num positive points {} > num negative points {}.'.format(
-            numpositives, numnegatives))
+        # print('Supporting points on the left side of the right contour?:'
+        #       'num positive points {} > num negative points {}.'.format(
+        #     numpositives, numnegatives))
         return False
     return True
 
@@ -736,8 +696,8 @@ class LineDelayEstimator(object):
         centers_and_extremes = np.vstack((rectified_centers, diagonalextremes))
         drawing = drawPoints(centers_and_extremes, undistorted_leds)
         if DEBUG:
-            # cv2.imshow("Blobs on rectified image", drawing)
-            # cv2.waitKey(WAITKEY)
+            cv2.imshow("Blobs on rectified image", drawing)
+            cv2.waitKey(WAITKEY)
             # filename = os.path.join(self.debug_dir, 'undistorted_image_all_leds_on_{}.jpg'.format(imageid))
             # cv2.imwrite(filename, drawing)
             # save the cropped undistorted image all leds on.
@@ -745,6 +705,8 @@ class LineDelayEstimator(object):
             cropped_undistorted_all_leds = undistorted_leds[self.roi_rectified_int[0]:self.roi_rectified_int[2],
                                                             self.roi_rectified_int[1]:self.roi_rectified_int[3]]
             cv2.imwrite(outputimagename, cropped_undistorted_all_leds)
+            cv2.imshow("Cropped undistorted image of all leds on", cropped_undistorted_all_leds)
+            cv2.waitKey(WAITKEY)
 
         self.visualizeBlobCentersInRawImage(image_all_leds_on, valid_coordinates, imageid)
         self.checkDistortedCoordinatesInRawImage(image_all_leds_on)
@@ -798,11 +760,11 @@ class LineDelayEstimator(object):
         rvec, _ = cv2.Rodrigues(self.R_CW)
         distorted = cv2.projectPoints(coordinates3d, rvec, self.t_CW, self.K, self.D)
         drawing = drawPoints(distorted[0][:, 0, :], originalImage)
-        if DEBUG:
-            cv2.imshow("LED centers on the original image", drawing)
-            cv2.waitKey(WAITKEY)
-            filename = os.path.join(self.debug_dir, 'led_centers_on_original_image_{}.jpg'.format(imageid))
-            cv2.imwrite(filename, drawing)
+        # if DEBUG:
+        #     cv2.imshow("LED centers on the original image", drawing)
+        #     cv2.waitKey(WAITKEY)
+        #     filename = os.path.join(self.debug_dir, 'led_centers_on_original_image_{}.jpg'.format(imageid))
+        #     cv2.imwrite(filename, drawing)
 
 
     def checkDistortedCoordinatesInRawImage(self, image_all_leds_on):
@@ -919,7 +881,7 @@ class LineDelayEstimator(object):
 
         cv2.drawContours(drawing, [hullContour], 0, color_hull, thickness=2, lineType=8)
         # if DEBUG:
-        #     winname = "Convex hull of LED group {} at {} side".format(bi, 'left' if side == 0 else 'right')
+        #     winname = "Convex hull of the LED group {} at {} side".format(bi, 'left' if side == 0 else 'right')
         #     cv2.imshow(winname, drawing)
         #     cv2.waitKey(WAITKEY)
 
@@ -977,7 +939,7 @@ class LineDelayEstimator(object):
             filename = os.path.join(outputdir, '{}_{}_{}_original_points.jpg'.format(imageid, bi, side))
             cv2.imwrite(filename, origdrawing[self.roi[0]:self.roi[2], self.roi[1]:self.roi[3]])
 
-            winname = "Convex hull of LED group {} at {} side".format(bi, 'left' if side == 0 else 'right')
+            winname = "Convex hull of the LED group {} at {} side".format(bi, 'left' if side == 0 else 'right')
             cv2.imshow(winname, drawing)
             cv2.waitKey(WAITKEY)
 
@@ -1262,7 +1224,7 @@ def main():
     if args.roi and len(args.roi) == 4:
         pass
     else:
-        boundingbox_widget = BoundingBoxWidget(image_all_led, winname)
+        boundingbox_widget = BoundingBoxWidget.BoundingBoxWidget(image_all_led, winname)
         while True:
             cv2.imshow(winname, boundingbox_widget.show_image())
             key = cv2.waitKey(1)
