@@ -5,6 +5,7 @@ import VideoManager
 
 import sys
 import argparse
+import os
 
 import cv2
 
@@ -54,6 +55,14 @@ def createDataManager(filename, fpsMultiplier, verticalFlip, imageTopic):
     else:
         return VideoManager.VideoManager(filename, fpsMultiplier, verticalFlip)
 
+def parseRoiTxt(roi_txt):
+    roi = None
+    with open(roi_txt, 'r') as s:
+        for l in s:
+            elems = l.split(' ')
+            assert len(elems) == 4
+            return [int(elems[0]), int(elems[1]), int(elems[2]), int(elems[3])]
+
 
 def main():
     # parseArgs: refer to interpret line delay.py
@@ -84,24 +93,30 @@ def main():
         return
 
     winname = "Please drag the bounding box, then press q to quit."
-    boundingbox_widget = BoundingBoxWidget.BoundingBoxWidget(image_all_led, winname)
-    while True:
-        cv2.imshow(winname, boundingbox_widget.show_image())
-        key = cv2.waitKey(0)
+    if os.path.isfile(args.output_roi):
+        roi = parseRoiTxt(args.output_roi)
+        cv2.rectangle(image_all_led, (roi[1],roi[0]), (roi[3],roi[2]), (36, 255, 12), 2)
+        cv2.imshow(winname, image_all_led)
+        cv2.waitKey(3000)
+    else:
+        boundingbox_widget = BoundingBoxWidget.BoundingBoxWidget(image_all_led, winname)
+        while True:
+            cv2.imshow(winname, boundingbox_widget.show_image())
+            key = cv2.waitKey(1)
 
-        # Close program with keyboard 'q' or 'Esc'
-        if key == ord('q') or key ==  ord('Q') or key == 27:
-            cv2.destroyAllWindows()
-            break
+            # Close program with keyboard 'q' or 'Esc'
+            if key == ord('q') or key ==  ord('Q') or key == 27:
+                cv2.destroyAllWindows()
+                break
 
-    left = boundingbox_widget.image_coordinates[-2][0]
-    top = boundingbox_widget.image_coordinates[-2][1]
-    right = boundingbox_widget.image_coordinates[-1][0]
-    bottom = boundingbox_widget.image_coordinates[-1][1]
-    roi = [top, left, bottom, right]
+        left = boundingbox_widget.image_coordinates[-2][0]
+        top = boundingbox_widget.image_coordinates[-2][1]
+        right = boundingbox_widget.image_coordinates[-1][0]
+        bottom = boundingbox_widget.image_coordinates[-1][1]
+        roi = [top, left, bottom, right]
 
-    with open(args.output_roi, 'w') as stream:
-        stream.write("{} {} {} {}\n".format(top, left, bottom, right))
+        with open(args.output_roi, 'w') as stream:
+            stream.write("{} {} {} {}\n".format(top, left, bottom, right))
 
     cv2.destroyAllWindows()
 
