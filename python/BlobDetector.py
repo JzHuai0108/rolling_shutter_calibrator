@@ -73,7 +73,7 @@ def find_blobs(img, roi=None, method=0, cull_by_size=True, intensity_thresh=127,
     :param method: 0 for MSER 1 for simpleBlobDetector
     :param cull_by_size: remove blobs too small or too large
     :param intensity_thresh: only used by SimpleBlobDetector
-    :return: a list of detected blobs
+    :return: a list of detected blobs as cv2.Keypoints
     See https://stackoverflow.com/questions/9860667/writing-robust-color-and-size-invariant-circle-detection-with-opencv-based-on
     """
 

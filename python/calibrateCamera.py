@@ -3,12 +3,14 @@ import cv2
 import numpy as np
 
 
-def calibrate_camera(objp, corners, img_shape):
+def calibrate_camera(objp, corners, img_shape, fix_principal_point):
     """
 
     :param objp: 3d point in real world space, 1xNx3,
     :param corners: 2d points in image plane, 1xNx2,
     :param img_shape: (w, h)
+    :param fix_principal_point if the corners are in the central area of the view, then fix principal point; otherwise,
+    if the corners are at one side of the view, it may be better to estimate principal point.
     :return: K 3X3 D 4x1, R_CW
     """
     objpoints = []
@@ -33,11 +35,12 @@ def calibrate_camera(objp, corners, img_shape):
     #     (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 1e-6)
     # )
 
-    # calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST + cv2.CALIB_FIX_K3 + \
-    #     cv2.CALIB_FIX_ASPECT_RATIO + cv2.CALIB_FIX_PRINCIPAL_POINT + cv2.CALIB_FIX_K2
-
-    calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST + cv2.CALIB_FIX_K3 + \
-        cv2.CALIB_FIX_ASPECT_RATIO + cv2.CALIB_FIX_K2
+    if fix_principal_point:
+        calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST + cv2.CALIB_FIX_K3 + \
+            cv2.CALIB_FIX_ASPECT_RATIO + cv2.CALIB_FIX_PRINCIPAL_POINT + cv2.CALIB_FIX_K2
+    else:
+        calibration_flags = cv2.CALIB_ZERO_TANGENT_DIST + cv2.CALIB_FIX_K3 + \
+            cv2.CALIB_FIX_ASPECT_RATIO + cv2.CALIB_FIX_K2
 
     rms, K, D, rvecs, tvecs = cv2.calibrateCamera(
         objpoints,

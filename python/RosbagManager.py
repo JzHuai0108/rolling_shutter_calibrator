@@ -49,7 +49,6 @@ class RosbagManager(DataManager):
         # print('frames {}'.format(numFrames))
         # self.rate = numFrames / duration.to_sec()
         # print('rate {}'.format(self.rate))
- 
 
 
     def play(self):
@@ -68,13 +67,14 @@ class RosbagManager(DataManager):
         :return: status, frame
         """
         self.image_topic = self.bag.read_messages(self.topicname)
+        frame = None
         for k, b in enumerate(self.image_topic):
             if k==frameId:
                 frame = self.convertMessageToMat(b.topic, b.message)
                 break
 
-        if frameId > k:
-            print('Cannot read frame at {} in the bag of frames {}.'.format(frameId, k+1))
+        if frame is None:
+            print('Cannot read frame at {} in the bag {} topic {}.'.format(frameId, self.bagname, self.topicname))
             return False, None
 
         h, w = frame.shape[:2]

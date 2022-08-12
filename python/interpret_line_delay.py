@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 from scipy.optimize import minimize
 
+import binarizeImage
 import calibrateCamera
 import BlobDetector
 import BoundingBoxWidget
@@ -81,6 +82,12 @@ class ArgumentParser(object):
             default=None,
             help="The user provided threshold (0, 255) to threshold an image to a binary image. "
                  "If not provided, the triangle algorithm will be used.")
+
+        self.__parser.add_argument(
+            '--unlock_principal_point',
+            action='store_true',
+            help='Estimate the principal point in estimating camera intrinsic parameters?')
+
         self.__parser.add_argument(
             '-x',
             '--maxframes',
@@ -487,9 +494,9 @@ def checkMinAreaRect(pointList, crop_w, crop_h, blob_diameter, side, bi):
 
 
 def removeBlobsPerDistance(blobs):
-    numPoints = len(blobs)
+    numBlobs = len(blobs)
     # 2.identify coordinates of blobs
-    centers = np.zeros((numPoints, 2), dtype=np.float32)
+    centers = np.zeros((numBlobs, 2), dtype=np.float32)
     for index, c in enumerate(blobs):
         centers[index, 0] = c.pt[0]
         centers[index, 1] = c.pt[1]
@@ -497,7 +504,7 @@ def removeBlobsPerDistance(blobs):
     # compute distance to 4 nearest neighbors, if the distance is less than median or the distance is too large,
     # then discard the blob
     neighbor_list, distance_list = kNearestNeighbor.nearestNeighbors(centers, 4, 0.7)
-    assert len(distance_list) == numPoints
+    assert len(distance_list) == numBlobs
     alldistances = []
     for distances in distance_list:
         alldistances.extend(distances)
@@ -588,7 +595,8 @@ def onSideOfHull(hull, leftpointid, rightpointid, side):
 
 
 class LineDelayEstimator(object):
-    def __init__(self, led_time, roi, method, blob_detector, angle_tol_deg, manual_thresh=None, debug_dir=''):
+    def __init__(self, led_time, roi, method, blob_detector, angle_tol_deg,
+                 manual_thresh=None, fix_principal_point=True, debug_dir=''):
         """
         :param led_time: the duration a LED light is bright in milliseconds.
         :param roi: region of interest, used to limit the area to search for the LED panel in image_all_leds_on.
@@ -604,6 +612,8 @@ class LineDelayEstimator(object):
         self.blob_detector = blob_detector
         self.angle_tol_deg = angle_tol_deg
         self.manual_thresh = manual_thresh
+        self.fix_principal_point = fix_principal_point
+        self.blobs = []
         self.debug_dir = debug_dir
         self.height = 0
         self.width = 0
@@ -647,9 +657,10 @@ class LineDelayEstimator(object):
                                      winname, self.roi, self.debug_dir)
         cv2.destroyAllWindows()
 
-        numPoints = len(blobs)
+        self.blobs = blobs
+        numBlobs = len(blobs)
         # 2.identify coordinates of blobs
-        centers = np.zeros((numPoints, 2), dtype=np.float32)
+        centers = np.zeros((numBlobs, 2), dtype=np.float32)
         for index, c in enumerate(blobs):
             centers[index, 0] = c.pt[0]
             centers[index, 1] = c.pt[1]
@@ -664,7 +675,9 @@ class LineDelayEstimator(object):
             objp[0, i, :2] = valid_coordinates[i, :]
             corners[0, i, :] = valid_centers[i, :]
 
-        self.K, self.D, self.R_CW, self.t_CW = calibrateCamera.calibrate_camera(objp, corners, (self.width, self.height))
+        self.K, self.D, self.R_CW, self.t_CW = calibrateCamera.calibrate_camera(objp, corners,
+                                                                                (self.width, self.height),
+                                                                                self.fix_principal_point)
 
         undistorted_leds = calibrateCamera.undistort(self.K, self.D, self.R_CW, image_all_leds_on)
 
@@ -857,10 +870,10 @@ class LineDelayEstimator(object):
                 thetavotes[-1][ACCUMULATED_THETA] += thetalist[i][0]
                 thetavotes[-1][ACCUMULATED_SEGMENT_LENGTH] += thetalist[i][1]
 
-        maxlenid = len(thetavotes)
+        maxlenid = 0
         maxlen = 0
 
-        maxVoteId = len(thetavotes)
+        maxVoteId = 0
         maxVoteLen = 0
         maxVotes = 0
 
@@ -997,15 +1010,19 @@ class LineDelayEstimator(object):
 
         if self.manual_thresh:
             threshold, binary_red = cv2.threshold(crop_red, self.manual_thresh, 255, cv2.THRESH_BINARY)
+            print("Manual threshold to binarize image {} with added 20.".format(threshold))
         else:
-            threshold, binary_red = cv2.threshold(crop_red, 127, 255, cv2.THRESH_TRIANGLE)
+            threshold = binarizeImage.computeThresholdByHistogram(crop_red)
+            print("Threshold to binarize image {} of id {}.".format(threshold, imageid))
+            _, binary_red = cv2.threshold(crop_red, threshold, 255, cv2.THRESH_BINARY)
+            # the actual threshold should be (pi/4 - 0.5) * self.blob_diameter * self.blob_diameter / 4,
+            # here we use self.blob_diameter * 0.5 to be conservative.
+            binary_red = binarizeImage.removeSmallWhiteDots(binary_red, self.blob_diameter * 0.5)
 
-        # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
-        # And adaptiveThreshold does not work well.
-        # binary_red = cv2.adaptiveThreshold(crop_red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-        #                                    cv2.THRESH_BINARY, 11, 2)
-
-        print("Threshold to binarize image {}.".format(threshold))
+            # THRESH_TRIANGLE gives better results than THRESH_BINARY and THRESH_OTSU in this case.
+            # And adaptiveThreshold does not work well.
+            # binary_red = cv2.adaptiveThreshold(crop_red, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            #                                    cv2.THRESH_BINARY, 11, 2)
 
         if DEBUG:
             filename = os.path.join(self.debug_dir, 'image_rolling_leds_{}.jpg'.format(imageid))
@@ -1013,7 +1030,7 @@ class LineDelayEstimator(object):
             cv2.rectangle(image_rolling_leds_copy, (self.roi[1], self.roi[0]), (self.roi[3], self.roi[2]), (36, 255, 12), 2)
             cv2.imwrite(filename, image_rolling_leds_copy)
 
-            filename = os.path.join(self.debug_dir, 'undistorted_image_rolling_leds_{}.jpg'.format(imageid))
+            filename = os.path.join(self.debug_dir, 'undistorted_image_rolling_leds_{:d}.jpg'.format(imageid))
             cv2.imwrite(filename, undistorted_rolling_leds)
 
             h, w = binary_red.shape
@@ -1022,14 +1039,14 @@ class LineDelayEstimator(object):
             vis[:h, w + 5:w * 2 + 5] = binary_red
             winname = "Red channel and its binary of image {}".format(imageid)
 
-            filename = os.path.join(self.debug_dir, 'Red channel of image {}.jpg'.format(imageid))
+            filename = os.path.join(self.debug_dir, 'Red channel of image {:d}.jpg'.format(imageid))
             cv2.imwrite(filename, crop_red)
 
-            filename = os.path.join(self.debug_dir, 'Binary red channel of image {}.jpg'.format(imageid))
+            filename = os.path.join(self.debug_dir, 'Binary red channel of image {:d}.jpg'.format(imageid))
             cv2.imwrite(filename, binary_red)
 
-            # cv2.imshow(winname, vis)
-            # cv2.waitKey(WAITKEY)
+            cv2.imshow(winname, vis)
+            cv2.waitKey(WAITKEY)
 
         rectangle_red = cv2.cvtColor(binary_red, cv2.COLOR_GRAY2BGR)
         crop_h = binary_red.shape[0]
@@ -1266,7 +1283,8 @@ def main():
     height = image_all_led.shape[0]
 
     estimator = LineDelayEstimator(args.led_time, image_roi, args.method,
-                args.blob_detector, args.angle_tol_deg, args.manual_thresh, args.debug_dir)
+                                   args.blob_detector, args.angle_tol_deg, args.manual_thresh,
+                                   not args.unlock_principal_point, args.debug_dir)
     estimator.estimate_projection_params(image_all_led, frame_all_led_on_id)
     if args.video:
         stream.write('#video: {}, image width {}, height {}\n'.format(args.video, width, height))
@@ -1281,7 +1299,7 @@ def main():
         while found and image_count < args.maxframes:
             start = time.time()
             delays, refineddelays, metadata = estimator.compute_line_delay(
-                image_rolling_led, video_manager.current_id - 1)
+                image_rolling_led, int(video_manager.current_id) - 1)
             end = time.time()
             if len(delays):
                 image_count += 1

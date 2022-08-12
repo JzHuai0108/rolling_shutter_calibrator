@@ -32,8 +32,8 @@ class VideoManager(DataManager):
         else:
             finish_id = min(finish_id, int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) - 1))
         print('video frame start index {} finish index {}.'.format(start_id, finish_id))
-        self.finish_id = finish_id
-        self.current_id = start_id
+        self.finish_id = int(finish_id)
+        self.current_id = int(start_id)
 
     def play(self):
         while self.cap.isOpened():
