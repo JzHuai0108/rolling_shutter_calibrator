@@ -654,7 +654,7 @@ class LineDelayEstimator(object):
         if DEBUG:
             winname = "Blobs after non-maximum suppression"
             BlobDetector.draw_blobs(image_all_leds_on, blobs,
-                                     winname, self.roi, self.debug_dir)
+                                     winname, self.roi, WAITKEY, self.debug_dir)
         cv2.destroyAllWindows()
 
         self.blobs = blobs
@@ -1012,7 +1012,7 @@ class LineDelayEstimator(object):
             threshold, binary_red = cv2.threshold(crop_red, self.manual_thresh, 255, cv2.THRESH_BINARY)
             print("Manual threshold to binarize image {} with added 20.".format(threshold))
         else:
-            threshold = binarizeImage.computeThresholdByHistogram(crop_red)
+            threshold = binarizeImage.computeThresholdByHistogram(crop_red, DEBUG)
             print("Threshold to binarize image {} of id {}.".format(threshold, imageid))
             _, binary_red = cv2.threshold(crop_red, threshold, 255, cv2.THRESH_BINARY)
             # the actual threshold should be (pi/4 - 0.5) * self.blob_diameter * self.blob_diameter / 4,
@@ -1311,10 +1311,10 @@ def main():
                         metadata[i][2], end - start))
 
                 print("Image {}, best line delay {:.3f} us, after refinement {:.3f} us, "
-                      "refined readout time {:.2f} ms.".format(video_manager.current_id - 1,
+                      "refined readout time {:.2f} ms. Elapsed time {} sec.".format(video_manager.current_id - 1,
                                                                delays[bestid] * 1000,
                                                                refineddelays[bestid] * 1000,
-                                                               refineddelays[bestid] * height))
+                                                               refineddelays[bestid] * height, end - start))
                 delayAccum.append(delays[bestid])
             else:
                 print("Failed to estimate line delay for image {}!".format(video_manager.current_id - 1))

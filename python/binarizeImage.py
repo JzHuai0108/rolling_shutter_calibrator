@@ -115,7 +115,7 @@ def removeSmallWhiteDots(binaryImage, minArea):
     return result
 
 
-def computeThresholdByHistogram(img):
+def computeThresholdByHistogram(img, debug=False):
     """
     compute the threshold for a LED panel image by finding the first valley from right of the histogram.
     https://www.geeksforgeeks.org/opencv-python-program-analyze-image-using-histogram/
@@ -141,11 +141,12 @@ def computeThresholdByHistogram(img):
     idx = np.argmin(sums[0:(256 - excludeBegin)])
     thresh = 255 - idx
 
-    from matplotlib import pyplot as plt
-    plt.plot(range(255, 0, -1), sums)
-    plt.plot(thresh, sums[idx], 'r+')
-    plt.show(block=False)
-    plt.pause(1.0)
-    plt.close('all')
+    if debug:
+        from matplotlib import pyplot as plt
+        plt.plot(range(255, 0, -1), sums)
+        plt.plot(thresh, sums[idx], 'r+')
+        plt.show(block=False)
+        plt.pause(1.0)
+        plt.close('all')
 
     return thresh

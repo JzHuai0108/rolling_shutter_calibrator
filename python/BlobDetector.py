@@ -50,7 +50,7 @@ def suppress(fs, x):
             return True
 
 
-def draw_blobs(img, keypoints, winname, roi, outputdir=""):
+def draw_blobs(img, keypoints, winname, roi, waitMillisec, outputdir=""):
     blank = np.zeros((1, 1))
     blob_img = cv2.drawKeypoints(img, keypoints, blank, (0, 0, 255),
                                    cv2.DRAW_MATCHES_FLAGS_DRAW_RICH_KEYPOINTS)
@@ -62,7 +62,7 @@ def draw_blobs(img, keypoints, winname, roi, outputdir=""):
     else:
         cv2.imwrite(filename, blob_img)
         cv2.imshow(winname, blob_img)
-    cv2.waitKey(1000)
+    cv2.waitKey(waitMillisec)
 
 
 def find_blobs(img, roi=None, method=0, cull_by_size=True, intensity_thresh=127, draw_result=True, outputdir=""):
@@ -165,6 +165,6 @@ def find_blobs(img, roi=None, method=0, cull_by_size=True, intensity_thresh=127,
         sfs = [x for x in sfs if medianDiameter * fraction < x.size < medianDiameter / fraction]
 
     if draw_result:
-        draw_blobs(img, sfs, "Blobs after pruning by size", roi, outputdir)
+        draw_blobs(img, sfs, "Blobs after pruning by size", roi, 1000, outputdir)
 
     return sfs
