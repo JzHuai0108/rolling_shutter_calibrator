@@ -903,11 +903,11 @@ class LineDelayEstimator(object):
         #     cv2.imshow(winname, drawing)
         #     cv2.waitKey(WAITKEY)
 
-        if (maxVotes >= 2 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio * crop_h) or \
-            (maxVotes >= 1 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio2 * crop_h):
+        if (maxVotes >= 2 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio * crop_h):
+            # or (maxVotes >= 1 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio2 * crop_h):
             maxid = maxVoteId
-        elif maxlen > minlenratio2 * crop_h and thetavotes[maxlenid][NUM_THETA] >= 1:
-            maxid = maxlenid
+        # elif maxlen > minlenratio2 * crop_h and thetavotes[maxlenid][NUM_THETA] >= 1:
+        #     maxid = maxlenid
         else:
             print('No valid theta found have more than 1 votes and enough length.')
             print('max len of a segment group {:.2f}, votes on the segment group {}; '
