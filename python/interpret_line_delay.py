@@ -813,8 +813,8 @@ class LineDelayEstimator(object):
         for i in range(4):
             distx = pt_undistorted[i, 0] - self.roi_rectified_int[1] - pt_cropped[i][0]
             disty = pt_undistorted[i, 1] - self.roi_rectified_int[0] - pt_cropped[i][1]
-            assert (abs(distx) < 1 and abs(disty) < 1), 'Differences of undistorted point coordinates ' \
-                                                        'by two approaches: x {:.3f} y {:.3f}'.format(distx, disty)
+            # assert (abs(distx) < 1 and abs(disty) < 1), 'Differences of undistorted point coordinates ' \
+            #                                             'by two approaches: x {:.3f} y {:.3f}'.format(distx, disty)
 
 
     def findSupportContourSegment(self, pointList, binary_red, blob_distance, angle_tol, side, bi, imageid, outputdir):
@@ -829,7 +829,7 @@ class LineDelayEstimator(object):
         :return: (p2.x - p1.x) / (p2'.y - p1'.y) where p1 p2 are in the rectified image, p1' and p2' in the raw image.
         """
         crop_h, crop_w = binary_red.shape
-        minlenratio = 0.4
+        minlenratio = 0.5
         minlenratio2 = 0.7
         print('\nWorking on contour of block {} at side {}.'.format(bi, side))
         print('Height of the cropped rectified image {}. Min required length {} for a segment group '
