@@ -704,7 +704,14 @@ class LineDelayEstimator(object):
             rightbottom[0] = self.width - 1
         if rightbottom[1] >= self.height - 1:
             rightbottom[1] = self.height - 1
-
+        if lefttop[1] > rightbottom[1]:
+            raise ValueError(
+                "Empty rectified ROI of top {} and bottom {}. Try to add or remove --unlock_principal_point".format(
+                    lefttop[1], rightbottom[1]))
+        if lefttop[0] > rightbottom[0]:
+            raise ValueError(
+                "Empty rectified ROI of left {} and right {}. Try to add or remove --unlock_principal_point".format(
+                    lefttop[0], rightbottom[0]))
         self.roi_rectified_int = [int(round(lefttop[1])), int(round(lefttop[0])),
                                   int(round(rightbottom[1])), int(round(rightbottom[0]))]
         print("Rectified ROI: top left bottom right {} in pixels".format(self.roi_rectified_int))
@@ -1010,10 +1017,10 @@ class LineDelayEstimator(object):
 
         if self.manual_thresh:
             threshold, binary_red = cv2.threshold(crop_red, self.manual_thresh, 255, cv2.THRESH_BINARY)
-            print("Manual threshold to binarize image {} with added 20.".format(threshold))
+            print("Manual threshold {} to binarize image of id {}.".format(threshold, imageid))
         else:
             threshold = binarizeImage.computeThresholdByHistogram(crop_red, DEBUG)
-            print("Threshold to binarize image {} of id {}.".format(threshold, imageid))
+            print("Threshold {} to binarize image of id {}.".format(threshold, imageid))
             _, binary_red = cv2.threshold(crop_red, threshold, 255, cv2.THRESH_BINARY)
             # the actual threshold should be (pi/4 - 0.5) * self.blob_diameter * self.blob_diameter / 4,
             # here we use self.blob_diameter * 0.5 to be conservative.
@@ -1219,7 +1226,7 @@ def main():
         if args.frame_all_led_on_id:
             frame_all_led_on_id = args.frame_all_led_on_id
         else:
-            frame_all_led_on_id = round(video_manager.rate * args.frame_all_led_on)
+            frame_all_led_on_id = int(round(video_manager.rate * args.frame_all_led_on))
         found, image_all_led = video_manager.frameAt(frame_all_led_on_id)
         video_manager.close()
 
@@ -1272,23 +1279,27 @@ def main():
         cv2.rectangle(drawing, (image_roi[1], image_roi[0]), (image_roi[3], image_roi[2]), (36, 255, 12), 2)
         cv2.imshow(winname, drawing)
         cv2.waitKey(WAITKEY)
-        outputimgname = os.path.join(args.debug_dir, '{}_{}.jpg'.format(winname, frame_all_led_on_id))
+        outputimgname = os.path.join(args.debug_dir, '{}_{:d}.jpg'.format(winname, frame_all_led_on_id))
         cv2.imwrite(outputimgname, drawing)
 
 
     outputfile = os.path.join(args.debug_dir, "line_delay_led.log")
     print('rolling shutter line delay output file: {}'.format(outputfile))
     stream = open(outputfile, 'a')
+    stream.write(', '.join('{}={}'.format(k, v) for k, v in vars(args).items()))
+    stream.write('\n')
+
     width = image_all_led.shape[1]
     height = image_all_led.shape[0]
 
     estimator = LineDelayEstimator(args.led_time, image_roi, args.method,
                                    args.blob_detector, args.angle_tol_deg, args.manual_thresh,
                                    not args.unlock_principal_point, args.debug_dir)
+
     estimator.estimate_projection_params(image_all_led, frame_all_led_on_id)
     if args.video:
         stream.write('#video: {}, image width {}, height {}\n'.format(args.video, width, height))
-        stream.write('#id of the image with all LEDs on {}\n'.format(frame_all_led_on_id))
+        stream.write('#id of the image with all LEDs on {:d}\n'.format(frame_all_led_on_id))
         stream.write("#minAreaRect 0 or convexHull 1? {} detector MSER 0 or "
                      "SimpleBlobDetector? {}\n".format(args.method, args.blob_detector))
         stream.write('#image id,band,side,line delay(us),refined line delay(us),height(px),elapsed time(sec)\n')
@@ -1306,18 +1317,18 @@ def main():
                 sizes = [x[2] for x in metadata]
                 bestid = np.argmax(sizes)
                 for i, l in enumerate(delays):
-                    stream.write('{},{:d},{:d},{:.3f},{:.3f},{:.1f},{:.3f}\n'.format(
-                        video_manager.current_id - 1, metadata[i][0], metadata[i][1], l * 1000, refineddelays[i] * 1000,
+                    stream.write('{:d},{:d},{:d},{:.3f},{:.3f},{:.1f},{:.3f}\n'.format(
+                        int(video_manager.current_id - 1), metadata[i][0], metadata[i][1], l * 1000, refineddelays[i] * 1000,
                         metadata[i][2], end - start))
 
                 print("Image {}, best line delay {:.3f} us, after refinement {:.3f} us, "
-                      "refined readout time {:.2f} ms. Elapsed time {} sec.".format(video_manager.current_id - 1,
+                      "refined readout time {:.2f} ms. Elapsed time {} sec.".format(int(video_manager.current_id - 1),
                                                                delays[bestid] * 1000,
                                                                refineddelays[bestid] * 1000,
                                                                refineddelays[bestid] * height, end - start))
                 delayAccum.append(delays[bestid])
             else:
-                print("Failed to estimate line delay for image {}!".format(video_manager.current_id - 1))
+                print("Failed to estimate line delay for image {}!".format(int(video_manager.current_id - 1)))
             cv2.destroyAllWindows()
             found, image_rolling_led = video_manager.nextFrame()
             stream.flush()

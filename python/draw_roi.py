@@ -75,7 +75,7 @@ def main():
             print("Failed to open image sequence {}".format(args.video))
             return
 
-        frame_all_led_on_id = round(video_manager.rate * args.frame_all_led_on)
+        frame_all_led_on_id = int(round(video_manager.rate * args.frame_all_led_on))
    
         found, image_all_led = video_manager.frameAt(frame_all_led_on_id)
         print(found)

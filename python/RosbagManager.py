@@ -82,7 +82,7 @@ class RosbagManager(DataManager):
             frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
         if self.flip:
             frame = cv2.flip(frame, 0)
-        self.current_id = frameId + 1
+        self.current_id = int(frameId + 1)
         return True, frame
 
 
