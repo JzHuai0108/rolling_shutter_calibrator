@@ -721,10 +721,11 @@ class LineDelayEstimator(object):
         centers_and_extremes = np.vstack((rectified_centers, diagonalextremes))
         drawing = drawPoints(centers_and_extremes, undistorted_leds)
         if DEBUG:
-            cv2.imshow("Blobs on rectified image", drawing)
-            cv2.waitKey(WAITKEY)
+            # cv2.imshow("Blobs on rectified image", drawing)
+            # cv2.waitKey(WAITKEY)
             # filename = os.path.join(self.debug_dir, 'undistorted_image_all_leds_on_{}.jpg'.format(imageid))
             # cv2.imwrite(filename, drawing)
+
             # save the cropped undistorted image all leds on.
             outputimagename = os.path.join(self.debug_dir, "cropped undistorted all led on.jpg")
             cropped_undistorted_all_leds = undistorted_leds[self.roi_rectified_int[0]:self.roi_rectified_int[2],
@@ -831,10 +832,10 @@ class LineDelayEstimator(object):
         crop_h, crop_w = binary_red.shape
         minlenratio = 0.5
         minlenratio2 = 0.7
-        print('\nWorking on contour of block {} at side {}.'.format(bi, side))
-        print('Height of the cropped rectified image {}. Min required length {} for a segment group '
-              'of multiple votes, min required length for a segment of one vote: {}.'.format(
-            crop_h, crop_h * minlenratio, crop_h * minlenratio2))
+        # print('\nWorking on contour of block {} at side {}.'.format(bi, side))
+        # print('Height of the cropped rectified image {}. Min required length {} for a segment group '
+        #       'of multiple votes, min required length for a segment of one vote: {}.'.format(
+        #     crop_h, crop_h * minlenratio, crop_h * minlenratio2))
 
         hull = cv2.convexHull(pointList, clockwise=False)
         if hull.shape[0] < 4:
@@ -911,16 +912,13 @@ class LineDelayEstimator(object):
         #     cv2.waitKey(WAITKEY)
 
         if (maxVotes >= 2 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio * crop_h):
-            # or (maxVotes >= 1 and thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH] > minlenratio2 * crop_h):
             maxid = maxVoteId
-        # elif maxlen > minlenratio2 * crop_h and thetavotes[maxlenid][NUM_THETA] >= 1:
-        #     maxid = maxlenid
         else:
-            print('No valid theta found have more than 1 votes and enough length.')
-            print('max len of a segment group {:.2f}, votes on the segment group {}; '
-                  'max votes on a segment group {}, combined length of the segment group {:.2f}.'.
-                  format(maxlen, thetavotes[maxlenid][NUM_THETA], maxVotes,
-                         thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH]))
+            # print('No valid theta found have more than 1 votes and enough length.')
+            # print('max len of a segment group {:.2f}, votes on the segment group {}; '
+            #       'max votes on a segment group {}, combined length of the segment group {:.2f}.'.
+            #       format(maxlen, thetavotes[maxlenid][NUM_THETA], maxVotes,
+            #              thetavotes[maxVoteId][ACCUMULATED_SEGMENT_LENGTH]))
             return None, None
 
         # check that the supporting segments are not too close to border
@@ -1019,7 +1017,7 @@ class LineDelayEstimator(object):
             threshold, binary_red = cv2.threshold(crop_red, self.manual_thresh, 255, cv2.THRESH_BINARY)
             print("Manual threshold {} to binarize image of id {}.".format(threshold, imageid))
         else:
-            threshold = binarizeImage.computeThresholdByHistogram(crop_red, DEBUG)
+            threshold = binarizeImage.computeThresholdByHistogram(crop_red, DEBUG, WAITKEY)
             print("Threshold {} to binarize image of id {}.".format(threshold, imageid))
             _, binary_red = cv2.threshold(crop_red, threshold, 255, cv2.THRESH_BINARY)
             # the actual threshold should be (pi/4 - 0.5) * self.blob_diameter * self.blob_diameter / 4,
@@ -1100,7 +1098,7 @@ class LineDelayEstimator(object):
                         color = blocklists[bi].color
                         cv2.rectangle(rectangle_red, (segmentlist[si][0], r), (segmentlist[si][1], r), color)
                     cv2.imshow("LED groups", rectangle_red)
-                    cv2.waitKey(10)
+                    cv2.waitKey(5)
         print("Found {} bright bands in the rolling LED image.".format(len(blocklists)))
         if DEBUG:
             filename = os.path.join(self.debug_dir, 'LED_groups_{}.jpg'.format(imageid))

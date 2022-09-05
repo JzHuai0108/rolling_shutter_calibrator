@@ -115,7 +115,7 @@ def removeSmallWhiteDots(binaryImage, minArea):
     return result
 
 
-def computeThresholdByHistogram(img, debug=False):
+def computeThresholdByHistogram(img, debug=False, waitMillisec=1000):
     """
     compute the threshold for a LED panel image by finding the first valley from right of the histogram.
     https://www.geeksforgeeks.org/opencv-python-program-analyze-image-using-histogram/
@@ -143,10 +143,23 @@ def computeThresholdByHistogram(img, debug=False):
 
     if debug:
         from matplotlib import pyplot as plt
-        plt.plot(range(255, 0, -1), sums)
-        plt.plot(thresh, sums[idx], 'r+')
+        fig, ax1 = plt.subplots()
+        color = 'tab:red'
+        h1 = ax1.plot(range(0, 256), counts, 'r')
+        ax1.set_ylabel('Histogram', color=color)
+        ax1.tick_params(axis='y', labelcolor=color)
+
+        ax2 = ax1.twinx()
+        color = 'tab:green'
+        h2 = ax2.plot(range(255, 0, -1), sums, 'g')
+        ax2.set_ylabel('#Increase steps from back', color=color)
+        ax2.tick_params(axis='y', labelcolor=color)
+        # h3 = ax2.plot(thresh, sums[idx], 'kx', markersize=16)
+        h3 = ax2.plot((thresh, thresh), ax2.get_ylim(), 'k--')
+        plt.title('Threshold to binarize image at the right most valley of the histogram')
+        plt.legend((h1[0], h2[0], h3[0]), ('Histogram', '#Increase steps from back', 'Threshold'), loc='best')
         plt.show(block=False)
-        plt.pause(1.0)
+        plt.pause(waitMillisec / 1000.0)
         plt.close('all')
 
     return thresh
