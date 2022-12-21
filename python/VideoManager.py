@@ -16,7 +16,9 @@ class VideoManager(DataManager):
         self.cap = cv2.VideoCapture(video_filename)
         self.flip = vflip
         rate = self.cap.get(cv2.CAP_PROP_FPS)
-        print("video frame rate {} in {}".format(rate, video_filename))
+        width = int(self._capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(self._capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        print("video frame rate {} w {} h {} in {}".format(rate, width, height, video_filename))
         if rate < 5:
             rate = 25
         rate *= rate_multiplier
@@ -34,6 +36,9 @@ class VideoManager(DataManager):
         print('video frame start index {} finish index {}.'.format(start_id, finish_id))
         self.finish_id = int(finish_id)
         self.current_id = int(start_id)
+        self.downscale = False
+        if width > 1920:
+            self.downscale = True
 
     def play(self):
         while self.cap.isOpened():
@@ -41,7 +46,9 @@ class VideoManager(DataManager):
             if not status:
                 break
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-
+            h, w = gray.shape[:2]
+            if self.downscale:
+                gray = cv2.pyrDown(gray, dstsize=(w // 2, h // 2))
             cv2.imshow('frame', gray)
             if cv2.waitKey(self.interval_ms) & 0xFF == ord('q'):
                 break
@@ -62,6 +69,9 @@ class VideoManager(DataManager):
             frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
         if self.flip:
             frame = cv2.flip(frame, 0)
+        h, w = frame.shape[:2]
+        if self.downscale:
+            frame = cv2.pyrDown(frame, dstsize=(w // 2, h // 2))
         self.current_id = frameId + 1
         return True, frame
 
@@ -98,6 +108,9 @@ class VideoManager(DataManager):
             return False, None
         if self.flip:
             frame = cv2.flip(frame, 0)
+        h, w = frame.shape[:2]
+        if self.downscale:
+            frame = cv2.pyrDown(frame, dstsize=(w // 2, h // 2))
         return True, frame
 
     def close(self):

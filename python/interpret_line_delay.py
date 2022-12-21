@@ -1263,12 +1263,7 @@ def main():
             if key == ord('q') or key ==  ord('Q') or key == 27:
                 cv2.destroyAllWindows()
                 break
-
-        left = boundingbox_widget.image_coordinates[-2][0]
-        top = boundingbox_widget.image_coordinates[-2][1]
-        right = boundingbox_widget.image_coordinates[-1][0]
-        bottom = boundingbox_widget.image_coordinates[-1][1]
-        image_roi = [top, left, bottom, right]
+        image_roi = boundingbox_widget.get_image_roi()
         cv2.destroyAllWindows()
 
     if DEBUG:

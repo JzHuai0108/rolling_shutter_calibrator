@@ -4,6 +4,13 @@ import cv2
 class BoundingBoxWidget(object):
     def __init__(self, image, winname):
         self.original_image = image
+        self.downscale = 1
+        h, w = image.shape[:2]
+        while w > 1920:
+            self.original_image = cv2.pyrDown(self.original_image, dstsize=(w // 2, h // 2))
+            h, w = self.original_image.shape[:2]
+            self.downscale = self.downscale * 2
+
         self.clone = self.original_image.copy()
         self.winname = winname
         cv2.namedWindow(winname)
@@ -24,8 +31,10 @@ class BoundingBoxWidget(object):
                 return
             self.image_coordinates.append((x, y))
             print(
-                'roi(top left bottom right): {} {} {} {}'.format(self.image_coordinates[0][1], self.image_coordinates[0][0],
-                                                            self.image_coordinates[1][1], self.image_coordinates[1][0]))
+                'roi(top left bottom right): {} {} {} {}'.format(self.image_coordinates[0][1] * self.downscale,
+                                                                 self.image_coordinates[0][0] * self.downscale,
+                                                                 self.image_coordinates[1][1] * self.downscale,
+                                                                 self.image_coordinates[1][0] * self.downscale))
             # print('x,y,w,h : ({}, {}, {}, {})'.format(self.image_coordinates[0][0], self.image_coordinates[0][1],
             #                                           self.image_coordinates[1][0] - self.image_coordinates[0][0],
             #                                           self.image_coordinates[1][1] - self.image_coordinates[0][1]))
@@ -38,6 +47,13 @@ class BoundingBoxWidget(object):
         # Clear drawing boxes on right mouse button click
         elif event == cv2.EVENT_RBUTTONDOWN:
             self.clone = self.original_image.copy()
+
+    def get_image_roi(self):
+        left = self.image_coordinates[-2][0] * self.downscale
+        top = self.image_coordinates[-2][1] * self.downscale
+        right = self.image_coordinates[-1][0] * self.downscale
+        bottom = self.image_coordinates[-1][1] * self.downscale
+        return [top, left, bottom, right]
 
     def show_image(self):
         return self.clone
