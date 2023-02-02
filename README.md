@@ -74,9 +74,34 @@ t_r = t_led * (j - i) * H / (m * (pj - pi))
 
 ## Automatic RS skew estimation
 
-### Method 1. Google ITS automatic detection and computation
+### Background Google ITS automatic detection and computation
 python script calling opencv2 methods
 The method is imprecise and does not work for long exposure time when 
 overexposure prevent successful detection of the largest LED cluster.
 
 ### Our method with careful image processing
+The method is described in our optics letters paper, the main function is in interpret_line_delay.py.
+The basic assumption is that the camera is roughly looking at the center of the LED panel.
+The method will calculate the relative pose between the LED panel and the camera, and an approximated distortion and perspective model 
+for the camera based on detected circle blobs in one image.
+The method is described in the [paper](https://opg.optica.org/ol/abstract.cfm?uri=ol-48-4-847).
+
+### TODO
+1. The current method requires an region of interest of circles. This is usually manually drawn on the image. 
+We also provide an automatic approach, but this may not work well when there are extraneous rows of LED lights on the panel.
+2. The current projection model is 
+```
+[u, v] = K(f, c_x, c_y) * \pi (R * X + p, k_1) 
+```
+where f, c_x, c_y, k_1 are the projection and distortion parameters, and R, p are the relative pose.
+The solution of c_x and c_y are often unstable, resulting in the region of interest of circles being cropped.
+I think the radial distortion absolute pose package can solve this problem with good stability.
+see https://github.com/vlarsson/radialpose
+
+3. Improve the blob detector. We currently develop a pipeline combining the MSER blob detector 
+and a set of heuristics to identify the LEDs on the panel. To enhance circle center localizations,
+we may use opencv findCircleGrid after MSER.
+
+
+[1] Hartley and Bing, Parameter-free radial distortion correction with center of distortion estimation, TPAMI 2007.
+
