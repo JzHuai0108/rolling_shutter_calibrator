@@ -2,3 +2,38 @@
 .idea/
 
 *.pyc
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+.vscode/
+.DS_Store
+
+# Keep local credentials and private recordings out of future commits.
+.env
+.env.*
+!.env.example
+.aws/
+.ssh/
+*.pem
+*.key
+*.bag
+*.bag.active
+*.db3
+*.mcap
+*.mp4
+*.MP4
+*.avi
+*.mov
+*.MOV
+data/private/
+data/local/
+
+# Generated calibration output can contain input paths and image content.
+results/
+debug/
+*.log
+interactive-rolling-shutter-skew.txt
+matlab.mat
+matlab_crash_dump.*
+*.asv

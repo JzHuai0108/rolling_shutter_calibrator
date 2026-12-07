@@ -1,107 +1,199 @@
-# Tools to estimate rolling shutter (RS) skew with a LED panel.
-We provide two tools to estimate the RS skew of a RS camera with a LED panel,
-an interactive tool developed in matlab, and an almost automatic tool developed in python.
+# Rolling shutter calibration with an LED panel
 
-The rolling shutter skew can be described by the frame readout time or 
-the inter-line delay.
-Since the RS camera reads out rows at staggered times, each row / line is read out 
-with a constant delay to its previous one. 
-The constant delay between rows is line delay d.
-Frame readout time r is the duration to read out all rows of an image.
-Suppose the image has a height h, then r = (h-1) * d.
+This repository provides two tools for estimating a rolling shutter camera's
+line delay with an LED panel: an interactive MATLAB tool and a mostly automatic
+Python tool. The Python method corrects lens distortion and camera–panel
+misalignment using an additional image with all LEDs on.
 
-The interactive tool requires that the camera and the LED panel are well aligned and 
-the camera images have little distortion due to the lens.
-The user depicts one or two slanted line caused by the RS effect on an image of the LED panel which runs in RS mode, 
-then the RS skew parameter can be obtained.
+## Research use and citation
 
-The automatic tool deals with misaligned camera and the LED panel and the lens distortion.
-But to deal with misalignment and distortion, it requires an extra image with all LED lights on.
-With this extra image, the tool can correct these nuisance effects and then 
-process an image of the LED panel running in RS mode to obtain the RS skew parameter.
+This repository was used for **“Automated rolling shutter calibration with an
+LED panel”** by Jianzhu Huai, Yuan Zhuang, Binliang Wang, Chongyang Zhang, Yuxin
+Shao, Jicheng Tang, and Alper Yilmaz, *Optics Letters*, 48(4), 847–850, 2023.
+[DOI: 10.1364/OL.474375](https://doi.org/10.1364/OL.474375) ·
+[Publisher page](https://opg.optica.org/ol/abstract.cfm?uri=ol-48-4-847).
 
-Both of these tools require that the camera can lock its focus at an area of interest, in this case, the LED panel.
-It is highly desirable that the camera can adjust its exposure duration becuase 
-a default long exposure time, say 10 ms, may lead to the blooming effect and difficulty to find out the slanted line.
+Please cite the paper when using the method or code in your research:
 
-The how-to of these two tools are described next.
-
-## Required devices
-* A camera that can lock focus on an area of interest, e.g., the rear camera on a smartphone with the preinstalled camera app.
-* A LED panel, e.g., [the LED panel V4]((https://www.image-engineering.de/products/equipment/measurement-devices/900-led-panel) 
-by image engineering.
-
-
-## Interactive RS skew estimation
-
-### Data collection
-For a reported rolling shutter skew, t_r, the application is recommended to capture frames at 
-exposure time about (1/10 - 1/15) * t_r so as to ensure accuracy.
-
-For a specified exposure time, the duration of LED flashing time is recommended to be similar to or smaller than the exposure time, 
-so the slanting LED band will be narrow. In the case that exposure time is equal to the LED flashing time,
-the LED band will be about two LED lights wide.
-
-### RS skew calculation
-The principle to estimate the rolling shutter skew is that 
-the elapsed time represented by number of lit LED columns is 
-equal to that of the corresponding frame read out time.
-
-### Assumptions
-* The camera view is parallel to the LED panel and its x and y axes are aligned with those of the LED panel.
-
-To solve for the rolling shutter skew, we need the following variables: 
-m: slope caused by the rolling shutter effect
-c: number of LED time steps, i.e., lit LED columns - 1
-w: width of the lit LED columns in pixels
-H: height of the image in pixels
-t_led: amount of time a column of LEDs is lit for
-t_r: frame readout time
-
-t_r / H * m * w = c * t_led
-thus,
-t_r = c * t_led * H / (m * w)
-
-### Interactive drawing
-Run the matlab script.
-Delineate slope line 1
-Delineate slope line 2
-Delineate left line through the centers of one column, say i at pixel pi in x
-Delineate right line through the centers of another column, say j at pixel pj in x
-The average slope of these two slope lines is m.
-t_r = t_led * (j - i) * H / (m * (pj - pi))
-
-
-## Automatic RS skew estimation
-
-### Background Google ITS automatic detection and computation
-python script calling opencv2 methods
-The method is imprecise and does not work for long exposure time when 
-overexposure prevent successful detection of the largest LED cluster.
-
-### Our method with careful image processing
-The method is described in our optics letters paper, the main function is in interpret_line_delay.py.
-The basic assumption is that the camera is roughly looking at the center of the LED panel.
-The method will calculate the relative pose between the LED panel and the camera, and an approximated distortion and perspective model 
-for the camera based on detected circle blobs in one image.
-The method is described in the [paper](https://opg.optica.org/ol/abstract.cfm?uri=ol-48-4-847).
-
-### TODO
-1. The current method requires an region of interest of circles. This is usually manually drawn on the image. 
-We also provide an automatic approach, but this may not work well when there are extraneous rows of LED lights on the panel.
-2. The current projection model is 
+```bibtex
+@article{Huai2023RollingShutter,
+  author  = {Huai, Jianzhu and Zhuang, Yuan and Wang, Binliang and Zhang,
+             Chongyang and Shao, Yuxin and Tang, Jicheng and Yilmaz, Alper},
+  title   = {Automated rolling shutter calibration with an {LED} panel},
+  journal = {Optics Letters},
+  year    = {2023},
+  volume  = {48},
+  number  = {4},
+  pages   = {847--850},
+  doi     = {10.1364/OL.474375}
+}
 ```
-[u, v] = K(f, c_x, c_y) * \pi (R * X + p, k_1) 
+
+## Line delay and frame readout time
+
+A rolling shutter camera reads successive image rows at staggered times. Let `d`
+be the delay between successive rows and `h` the image height. The time between
+reading the first and last rows is:
+
+```text
+r = (h - 1) * d
 ```
-where f, c_x, c_y, k_1 are the projection and distortion parameters, and R, p are the relative pose.
-The solution of c_x and c_y are often unstable, resulting in the region of interest of circles being cropped.
-I think the radial distortion absolute pose package can solve this problem with good stability.
-see https://github.com/vlarsson/radialpose
 
-3. Improve the blob detector. We currently develop a pipeline combining the MSER blob detector 
-and a set of heuristics to identify the LEDs on the panel. To enhance circle center localizations,
-we may use opencv findCircleGrid after MSER.
+Some existing output messages use the approximation `h * d` for readout time.
+Use the line delay and the appropriate image height when comparing results
+across conventions, resolutions, or cropped images.
 
+## Required devices and data collection
 
-[1] Hartley and Bing, Parameter-free radial distortion correction with center of distortion estimation, TPAMI 2007.
+- A camera that can lock focus on the LED panel. Adjustable exposure is strongly
+  recommended.
+- An LED panel with a known column illumination time, such as the
+  [Image Engineering LED Panel][led-panel].
+- For the automatic method, an image with all LEDs on and an image with columns
+  flashing in sequence, captured with the same camera settings and camera–panel
+  pose.
 
+Keep the camera stationary and aimed roughly at the center of the panel. For the
+interactive method, align the camera axes with the panel and use images with
+little lens distortion. The automatic method estimates the relative pose and an
+approximate lens model from the LED centers in the all-on image.
+
+As a starting point, use an exposure duration of about 1/10 to 1/15 of the
+expected frame readout time. Set the LED column illumination time close to or
+shorter than the exposure duration so that the slanted bright bands remain
+narrow. Long exposures, for example 10 ms, can cause blooming and make the bands
+difficult to detect.
+
+## Automatic estimation with Python
+
+The paper's implementation is
+[python/interpret_line_delay.py](python/interpret_line_delay.py). It extracts
+LED centers, estimates the projection model, rectifies the images, and estimates
+line delay from the slanted LED bands.
+
+The code uses Python 3, NumPy, SciPy, and OpenCV with GUI support. Supporting
+visualization code also uses Matplotlib. **The current entry point imports
+`RosbagManager` unconditionally, so ROS 1's `rosbag` and `cv_bridge` must be
+importable even when processing ordinary images or video.** Run it in an
+environment with those ROS dependencies available.
+
+From the repository root, inspect the available arguments with:
+
+```bash
+python3 python/interpret_line_delay.py --help
+```
+
+For a pair of your own images, for example with a 1 ms LED column illumination
+time:
+
+```bash
+python3 python/interpret_line_delay.py \
+  --frame_pair /path/to/all_leds_on.png /path/to/rolling_leds.png \
+  --led_time 1.0
+```
+
+For a video containing both panel modes:
+
+```bash
+python3 python/interpret_line_delay.py \
+  --video /path/to/panel.mp4 \
+  --led_time 1.0 --frame_all_led_on 5 --frame_rolling_led 10
+```
+
+Replace the example paths, timing, and LED illumination duration with your
+recording's values. `--led_time` is in **milliseconds**; `--frame_all_led_on`
+and `--frame_rolling_led` are timestamps in **seconds**. Frame-index
+alternatives are `--frame_all_led_on_id` and `--frame_rolling_led_id`.
+
+If no region of interest is supplied, drag a box around the LED grid and press
+`q` to continue. You can instead pass `--roi TOP LEFT BOTTOM RIGHT`. Use
+`--debug` and `--debug_dir /path/to/output` for diagnostic images. Results are
+written to `line_delay_led.log` in the output directory; logged line delays are
+in **microseconds**. Logs include input paths and command-line settings, so
+review them before sharing.
+
+The `data/` directory contains example images; the command examples above
+require your own matching image pair or video.
+
+## Interactive estimation with MATLAB
+
+Use MATLAB with the Image Processing Toolbox for interactive line drawing. Add
+`matlab/` to the MATLAB path, prepare a directory of JPEG images, and create an
+output directory:
+
+```matlab
+addpath('matlab');
+imageDir = '/path/to/jpeg_images';
+outputDir = '/path/to/output';
+if ~exist(outputDir, 'dir'), mkdir(outputDir); end
+t_led = 1.0;       % LED column illumination time in milliseconds
+led_gap_px = 60;   % Approximate spacing between LED columns in pixels
+computeRsSkewOnImages(imageDir, outputDir, t_led, led_gap_px);
+```
+
+Select **Draw lines**, draw two slanted band boundaries, and then draw left and
+right lines through the centers of two LED columns. Adjust the lines as needed
+and use **Save and Next** to save the result. An optional `homography.txt` in
+the image directory supplies the homography correction used by the interactive
+tool.
+
+For an aligned, undistorted image, let `m` be the average slope `dy/dx` of the
+slanted lines, `w` the horizontal distance in pixels between columns `i` and
+`j`, and `c = j - i` the number of LED time steps. The timing relation is:
+
+```text
+d = c * t_led / (m * w)
+r = (h - 1) * d
+```
+
+The legacy MATLAB variable `t_r` stores line delay in the same time unit as
+`t_led`, so the saved value is in milliseconds when `t_led` is in milliseconds.
+The current GUI multiplies line delay by 1000 while labeling it as milliseconds;
+that displayed number is in microseconds for the example above.
+
+## Limitations and possible improvements
+
+- Selecting the LED region is usually manual. Automatic localization can
+  struggle with extraneous rows of LEDs.
+- The projection model is `[u, v] = K(f, c_x, c_y) * pi(R * X + p, k_1)`.
+  Estimating `c_x` and `c_y` can be unstable and crop the LED region. The
+  [radialpose package](https://github.com/vlarsson/radialpose) is a possible
+  direction for improvement.
+- The detector combines MSER and heuristics. Refining circle centers with
+  OpenCV's circle-grid detector may improve localization.
+- The earlier Google ITS approach relies on detecting the largest LED cluster
+  and can fail under long exposure or overexposure.
+
+Related reference: Hartley and Kang, “Parameter-free radial distortion
+correction with center of distortion estimation,” *IEEE Transactions on Pattern
+Analysis and Machine Intelligence*, 29(8), 1309–1321, 2007.
+[DOI: 10.1109/TPAMI.2007.1147](https://doi.org/10.1109/TPAMI.2007.1147).
+
+## License and release preparation
+
+The original code in this repository is licensed under the
+[BSD 3-Clause License](LICENSE) (`BSD-3-Clause`). Third-party material retains
+its applicable license terms. Before publishing, confirm redistribution terms
+for `python/homography.py`, its linked sources, and sample images, and retain
+the relevant copyright and attribution notices.
+
+Review every branch and its Git history before publication, including
+author/committer email addresses and old local dataset paths. Updating source
+files or `.gitignore` does not remove information from existing commits. Keep
+private recordings, ROS bags, local configuration, and generated logs out of
+future commits, and review metadata and visible content in any new sample
+images.
+
+To migrate, create an empty GitHub repository, add it as a separate `github`
+remote, and push only the reviewed release branch. Follow
+[GitHub's import instructions][github-import]. If historical personal
+information should remain private, use a reviewed source snapshot in a new
+repository, preserving attribution and license notices, or follow
+[GitHub's history-cleanup instructions][history-cleanup].
+
+[led-panel]:
+  https://www.image-engineering.de/products/equipment/measurement-devices/900-led-panel
+[github-import]:
+  https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github
+[history-cleanup]:
+  https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository

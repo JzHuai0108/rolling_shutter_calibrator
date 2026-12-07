@@ -1,12 +1,12 @@
+import os
+
 import cv2
 
 import RosbagManager
 
 def testRosbagManager():
-    bagname = '/Seagate2TB/jhuai/data/homebrew/line_delay_calib/azure-kinect/led.bag'
-    bagManager = RosbagManager.RosbagManager(bagname, 1.0, False, '/rgb/image_raw/compressed')
-
-    bagname = '/docker/AzureKinect_ws/desktop_720p.bag'
+    # Supply a local recording; keep private datasets outside the repository.
+    bagname = os.environ['ROLLING_SHUTTER_TEST_BAG']
     bagManager = RosbagManager.RosbagManager(bagname, 1.0, False, '/rgb/image_rect_color')
 
     bagManager.play()

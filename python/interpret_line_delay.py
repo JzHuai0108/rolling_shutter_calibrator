@@ -30,7 +30,7 @@ class ArgumentParser(object):
     def __init__(self):
         self.__parser = argparse.ArgumentParser(
             description='Run rolling shutter test. \n'
-                        'Example 1: --video /2020_11_15_12_36_08/GTVE7805.MP4 -l 3 '
+                        'Example 1: --video /path/to/panel.mp4 -l 3 '
                         '--frame_all_led_on 5 --frame_rolling_led 10 -d\n')
         self.__parser.add_argument(
             '-d',
