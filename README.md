@@ -5,7 +5,9 @@ line delay with an LED panel: an interactive MATLAB tool and a mostly automatic
 Python tool. The Python method corrects lens distortion and camera–panel
 misalignment using an additional image with all LEDs on.
 
-## Research use and citation
+[Watch the video demonstration on YouTube](https://www.youtube.com/watch?v=M1RiTMSqqng).
+
+## Related paper
 
 This repository was used for **“Automated rolling shutter calibration with an
 LED panel”** by Jianzhu Huai, Yuan Zhuang, Binliang Wang, Chongyang Zhang, Yuxin
@@ -13,7 +15,7 @@ Shao, Jicheng Tang, and Alper Yilmaz, *Optics Letters*, 48(4), 847–850, 2023.
 [DOI: 10.1364/OL.474375](https://doi.org/10.1364/OL.474375) ·
 [Publisher page](https://opg.optica.org/ol/abstract.cfm?uri=ol-48-4-847).
 
-Please cite the paper when using the method or code in your research:
+BibTeX:
 
 ```bibtex
 @article{Huai2023RollingShutter,
@@ -109,8 +111,7 @@ If no region of interest is supplied, drag a box around the LED grid and press
 `q` to continue. You can instead pass `--roi TOP LEFT BOTTOM RIGHT`. Use
 `--debug` and `--debug_dir /path/to/output` for diagnostic images. Results are
 written to `line_delay_led.log` in the output directory; logged line delays are
-in **microseconds**. Logs include input paths and command-line settings, so
-review them before sharing.
+in **microseconds**.
 
 The `data/` directory contains example images; the command examples above
 require your own matching image pair or video.
@@ -169,31 +170,9 @@ correction with center of distortion estimation,” *IEEE Transactions on Patter
 Analysis and Machine Intelligence*, 29(8), 1309–1321, 2007.
 [DOI: 10.1109/TPAMI.2007.1147](https://doi.org/10.1109/TPAMI.2007.1147).
 
-## License and release preparation
+## License
 
-The original code in this repository is licensed under the
-[BSD 3-Clause License](LICENSE) (`BSD-3-Clause`). Third-party material retains
-its applicable license terms. Before publishing, confirm redistribution terms
-for `python/homography.py`, its linked sources, and sample images, and retain
-the relevant copyright and attribution notices.
-
-Review every branch and its Git history before publication, including
-author/committer email addresses and old local dataset paths. Updating source
-files or `.gitignore` does not remove information from existing commits. Keep
-private recordings, ROS bags, local configuration, and generated logs out of
-future commits, and review metadata and visible content in any new sample
-images.
-
-To migrate, create an empty GitHub repository, add it as a separate `github`
-remote, and push only the reviewed release branch. Follow
-[GitHub's import instructions][github-import]. If historical personal
-information should remain private, use a reviewed source snapshot in a new
-repository, preserving attribution and license notices, or follow
-[GitHub's history-cleanup instructions][history-cleanup].
+[BSD 3-Clause License](LICENSE).
 
 [led-panel]:
   https://www.image-engineering.de/products/equipment/measurement-devices/900-led-panel
-[github-import]:
-  https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github
-[history-cleanup]:
-  https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository
